@@ -72,7 +72,7 @@ const CARDAPIO_INICIAL = [
   ["b11", "Heineken 600 ml",       15,    "Bebidas", 0, 1, 12],
   ["b12", "Original 600 ml",       13,    "Bebidas", 0, 1, 12],
 ].map(([id, nome, preco, cat, churras, controla, minimo, coz]) => ({ id, nome, preco, unidade: "un", cat, churras: !!churras, coz: !!coz, controla: !!controla, minimo }));
-const ESTOQUE_INICIAL = { e01: 80, e02: 80, e03: 80, e04: 60, e05: 60, e06: 40, e07: 60, e08: 40, e09: 40, e10: 40, e11: 60, e12: 40, e13: 40, e14: 40, e15: 60, e16: 40, e17: 40, b01: 48, b02: 12, b03: 48, b04: 48, b05: 48, b06: 48, b07: 48, b08: 24, b09: 24, b10: 24, b11: 24, b12: 24 };
+const ESTOQUE_INICIAL = {}; // loja nova começa com estoque zerado
 
 let banco = null;
 const S = {
