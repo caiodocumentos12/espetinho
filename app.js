@@ -72,6 +72,9 @@ const CARDAPIO_INICIAL = [
   ["b11", "Heineken 600 ml",       15,    "Bebidas", 0, 1, 12],
   ["b12", "Original 600 ml",       13,    "Bebidas", 0, 1, 12],
 ].map(([id, nome, preco, cat, churras, controla, minimo, coz]) => ({ id, nome, preco, unidade: "un", cat, churras: !!churras, coz: !!coz, controla: !!controla, minimo }));
+const SAB12 = "Carne (colchão mole); Frango com bacon; Linguiça; Kafta; Coração; Asinha de frango; Linguiça mista apimentada; Romeu e Julieta; Queijo provolone";
+const SAB15 = "Picanha montada; Cupim; Carne de sol; Coração com bacon; Filé com bacon; Contra filé";
+for (const p of CARDAPIO_INICIAL) { if (p.id === "j01") p.sabores = SAB12; if (p.id === "j02") p.sabores = SAB15 }
 const ESTOQUE_INICIAL = {}; // loja nova começa com estoque zerado
 
 let banco = null;
