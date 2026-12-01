@@ -5,7 +5,7 @@
    ===================================================================== */
 import { abrirBanco, INC, DEL } from "./banco.js";
 
-const VERSAO = "2.1";
+const VERSAO = "2.2";
 const M = window.MESTRE || {};
 const PAGAMENTOS = ["Dinheiro", "Pix", "Débito", "Crédito"];
 const PONTOS = ["Mal passado", "Ao ponto", "Bem passado"];
@@ -312,14 +312,36 @@ function enviarLogo(arq) {
 
 /* ---------- lançar ---------- */
 function obsAtual(p) { if (!p || !p.churras) return ""; return [S.ponto, S.obs.trim()].filter(Boolean).join(" · ") }
-function lancar(p) { if (p.unidade === "kg") { S.peso = { pid: p.id, g: "" }; render(); return } addItem(S.open, p, { obs: obsAtual(p) }) }
+/* sabores: "Carne 25; Frango 22,50" -> [{nome, preco}] */
+function saboresDe(p) {
+  return String(p && p.sabores || "").split(/[;\n]/).map(t => t.trim()).filter(Boolean).map(t => {
+    const m = t.match(/^(.*?)[\s=:-]*R?\$?\s*(\d+(?:[.,]\d{1,2})?)$/);
+    return m && m[1].trim() ? { nome: m[1].trim(), preco: +m[2].replace(",", ".") } : { nome: t, preco: +p.preco || 0 };
+  });
+}
+function lancar(p) {
+  if (p.unidade === "kg") { S.peso = { pid: p.id, g: "" }; render(); return }
+  if (saboresDe(p).length) { S.sabor = p.id; render(); return }
+  addItem(S.open, p, { obs: obsAtual(p) });
+}
+function lancarSabor(i) {
+  const p = prod(S.sabor); const sb = saboresDe(p)[i]; if (!p || !sb) return;
+  const slug = sb.nome.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "-").slice(0, 30);
+  addItem(S.open, { ...p, id: p.id + "~" + slug, nome: p.nome + " – " + sb.nome, preco: sb.preco }, { obs: obsAtual(p) });
+  S.sabor = null; render();
+}
+function viewSabor(p) {
+  return `<div class="peso"><p class="rotulo">${esc(p.nome)}: escolha o sabor</p>
+    <div class="sabores">${saboresDe(p).map((sb, i) => `<button class="prod" data-act="sabor" data-i="${i}"><b>${esc(sb.nome)}</b><span class="num">${brl(sb.preco)}</span></button>`).join("")}</div>
+    <div class="linha"><button class="btn" data-act="saborCancelar">Voltar</button></div></div>`;
+}
 function lancarPeso() {
   const g = parseInt(S.peso.g || "0", 10);
   if (!(g > 0)) { toast("Digite o peso em gramas."); return }
   const p = prod(S.peso.pid); S.peso = null; render();
   if (p) addItem(S.open, p, { gramas: g, obs: obsAtual(p) });
 }
-function fecharPainel() { S.open = null; S.closing = null; S.confirmCancel = false; S.peso = null; S.q = ""; S.cat = "Todas"; S.ponto = ""; S.obs = ""; S.editObs = null; render() }
+function fecharPainel() { S.sabor = null; S.open = null; S.closing = null; S.confirmCancel = false; S.peso = null; S.q = ""; S.cat = "Todas"; S.ponto = ""; S.obs = ""; S.editObs = null; render() }
 
 /* ---------- cupom e planilhas ---------- */
 function imprimir(reg) {
@@ -608,11 +630,11 @@ function viewEstoque() {
 function viewCardapio() {
   if (!S.draft) S.draft = (cfg().produtos || []).map(p => ({ ...p }));
   const d = S.draft;
-  return `<p style="color:var(--muted);margin:0 0 14px;max-width:72ch">Marque <b>Vai p/ brasa</b> nos produtos que vão para a churrasqueira e <b>Vai p/ cozinha</b> nas porções e jantinhas: eles aparecem na tela certa assim que o atendente lança. Marque <b>Controlar</b> para acompanhar o estoque. Produtos vendidos <b>por quilo</b> pedem o peso em gramas na hora de lançar.</p>
+  return `<p style="color:var(--muted);margin:0 0 14px;max-width:72ch">Marque <b>Vai p/ brasa</b> nos produtos que vão para a churrasqueira e <b>Vai p/ cozinha</b> nas porções e jantinhas: eles aparecem na tela certa assim que o atendente lança. Marque <b>Controlar</b> para acompanhar o estoque. Produtos vendidos <b>por quilo</b> pedem o peso em gramas na hora de lançar. Em <b>Sabores</b>, escreva as opções com o preço de cada uma separadas por ponto e vírgula (ex.: <i>Carne 25; Frango 22</i>): o garçom toca no produto e escolhe o sabor.</p>
   <div class="cartao cardapio-lista"><div>
    <div class="prow cab"><span>Produto</span><span>Categoria</span><span>Vende por</span><span>Preço (R$)</span><span>Preparo</span><span>Estoque</span><span>Mínimo</span><span></span></div>
    ${d.map((p, i) => `<div class="prow">
-     <input id="p-n-${p.id}" data-p="${i}" data-k="nome" value="${esc(p.nome)}" placeholder="Nome do produto" aria-label="Nome">
+     <span class="pnome"><input id="p-n-${p.id}" data-p="${i}" data-k="nome" value="${esc(p.nome)}" placeholder="Nome do produto" aria-label="Nome"><input id="p-s-${p.id}" class="sab" data-p="${i}" data-k="sabores" value="${esc(p.sabores || "")}" placeholder="Sabores (opcional): Carne 25; Frango 22" aria-label="Sabores e preços"></span>
      <input id="p-c-${p.id}" data-p="${i}" data-k="cat" value="${esc(p.cat)}" placeholder="Categoria" aria-label="Categoria">
      <select id="p-u-${p.id}" data-p="${i}" data-k="unidade" aria-label="Vende por"><option value="un" ${p.unidade !== "kg" ? "selected" : ""}>Unidade</option><option value="kg" ${p.unidade === "kg" ? "selected" : ""}>Quilo</option></select>
      <input id="p-v-${p.id}" data-p="${i}" data-k="preco" value="${esc(typeof p.preco === "number" ? p.preco.toFixed(2).replace(".", ",") : p.preco)}" inputmode="decimal" placeholder="0,00" aria-label="Preço">
@@ -732,12 +754,12 @@ function painel() {
         : `<div class="qtd"><button data-act="menos" data-id="${i.id}" aria-label="Diminuir">−</button><span class="num">${i.qtd}</span><button data-act="mais" data-id="${i.id}" aria-label="Aumentar" ${bloqueado ? "disabled" : ""}>+</button></div>`}
       <b class="num">${brl(totalItem(i))}</b></div>`).join("")}</div>` : `<div class="vazio">Comanda vazia. Escolha um produto abaixo.</div>`}</div>`}
     ${S.closing || S.confirmCancel ? "" : bloqueado ? `<div class="aviso perigo" style="margin:0"><span>Licença vencida: não é possível lançar novos produtos.</span></div>`
-      : pesoP ? viewPeso(pesoP) : `<div><p class="rotulo">Lançar produto</p>
+      : pesoP ? viewPeso(pesoP) : S.sabor && prod(S.sabor) ? viewSabor(prod(S.sabor)) : `<div><p class="rotulo">Lançar produto</p>
      <div class="ponto"><span>Ponto / obs. dos espetos:</span>${["", ...PONTOS].map(pt => `<button data-act="ponto" data-p="${pt}" aria-pressed="${S.ponto === pt}">${pt || "Normal"}</button>`).join("")}
        <input id="obsNova" value="${esc(S.obs)}" maxlength="40" placeholder="Outra obs. (ex.: sem sal)" autocomplete="off"></div>
      <input class="busca" id="busca" type="search" placeholder="Buscar produto…" value="${esc(S.q)}" autocomplete="off">
      <div class="abas">${cats.map(ct => `<button data-act="cat" data-c="${esc(ct)}" aria-pressed="${S.cat === ct}">${esc(ct)}</button>`).join("")}</div>
-     <div class="prods">${lista.map(p => `<button class="prod${p.churras ? " brasa" : ""}" data-act="add" data-pid="${esc(p.id)}">${p.unidade === "kg" ? `<svg class="kg"><use href="#i-balanca"/></svg>` : p.churras ? `<svg class="kg"><use href="#i-fogo"/></svg>` : ""}<b>${esc(p.nome)}</b><span class="num">${brl(+p.preco)}${p.unidade === "kg" ? "/kg" : ""}</span></button>`).join("") || `<div class="vazio" style="grid-column:1/-1">${prods.length ? "Nenhum produto encontrado." : "Cadastre os produtos no Cardápio."}</div>`}</div></div>`}
+     <div class="prods">${lista.map(p => `<button class="prod${p.churras ? " brasa" : ""}" data-act="add" data-pid="${esc(p.id)}">${p.unidade === "kg" ? `<svg class="kg"><use href="#i-balanca"/></svg>` : p.churras ? `<svg class="kg"><use href="#i-fogo"/></svg>` : ""}<b>${esc(p.nome)}</b><span class="num">${saboresDe(p).length ? "a partir de " + brl(Math.min(...saboresDe(p).map(x => x.preco))) : brl(+p.preco) + (p.unidade === "kg" ? "/kg" : "")}</span></button>`).join("") || `<div class="vazio" style="grid-column:1/-1">${prods.length ? "Nenhum produto encontrado." : "Cadastre os produtos no Cardápio."}</div>`}</div></div>`}
    </div>
    ${pesoP ? "" : `<div class="p-pe">${pe}</div>`}</section>`;
 }
@@ -818,6 +840,8 @@ document.addEventListener("click", async e => {
     case "cat": S.cat = b.dataset.c; render(); break;
     case "tecla": { let g = S.peso.g || ""; const k = b.dataset.k; if (k === "C") g = ""; else if (k === "<") g = g.slice(0, -1); else if (g.length < 5) g = (g + k).replace(/^0+/, ""); S.peso.g = g; render(); break }
     case "pesoSet": S.peso.g = b.dataset.g; render(); break;
+    case "sabor": lancarSabor(+b.dataset.i); break;
+    case "saborCancelar": S.sabor = null; render(); break;
     case "pesoCancelar": S.peso = null; render(); break;
     case "pesoOk": lancarPeso(); break;
     case "conta": { const c = S.abertas[S.open]; if (c) gravar([{ op: "set", p: "abertas/" + S.open, d: { ...baseComanda(S.open), status: c.status === "conta" ? "aberta" : "conta" } }]); break }
@@ -884,7 +908,7 @@ function salvarCardapio() {
   const produtos = S.draft.filter(p => p && String(p.nome || "").trim()).map(p => ({
     id: String(p.id || uid()), nome: String(p.nome).trim().slice(0, 80), preco: Math.max(0, num(p.preco) || 0),
     unidade: p.unidade === "kg" ? "kg" : "un", cat: String(p.cat || "Outros").trim().slice(0, 40) || "Outros",
-    controla: !!p.controla, churras: !!p.churras, coz: !!p.coz, minimo: Math.max(0, num(p.minimo) || 0),
+    controla: !!p.controla, churras: !!p.churras, coz: !!p.coz, sabores: String(p.sabores || "").trim().slice(0, 500), minimo: Math.max(0, num(p.minimo) || 0),
   }));
   gravar([{ op: "set", p: "", d: { config: { produtos } } }], "Cardápio salvo"); S.draft = null; render();
 }

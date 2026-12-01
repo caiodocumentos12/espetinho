@@ -398,3 +398,6 @@ html[data-modo="cozinha"] main{padding-bottom:24px}
 .ck-duo{display:flex;flex-direction:column;gap:4px}
 .prow{grid-template-columns:minmax(160px,2fr) minmax(110px,1fr) 112px 100px 132px 100px 84px 40px}
 .aviso.pronto-coz{background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px}
+.pnome{display:flex;flex-direction:column;gap:4px}
+.prow .sab{font-size:12px;padding:6px 10px}
+.sabores{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-bottom:12px}
