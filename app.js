@@ -5,7 +5,7 @@
    ===================================================================== */
 import { abrirBanco, INC, DEL } from "./banco.js";
 
-const VERSAO = "2.2";
+const VERSAO = "2.3";
 const M = window.MESTRE || {};
 const PAGAMENTOS = ["Dinheiro", "Pix", "Débito", "Crédito"];
 const PONTOS = ["Mal passado", "Ao ponto", "Bem passado"];
@@ -143,7 +143,7 @@ const baseComanda = key => { const [tipo, n] = key.split("-"); return { tipo, n:
 function addItem(key, p, extra = {}) {
   if (travadoLicenca()) return;
   const c = S.abertas[key]; const agora = Date.now();
-  const obs = (p.churras ? extra.obs || "" : "").slice(0, 60);
+  const obs = (p.churras || p.coz ? extra.obs || "" : "").slice(0, 60);
   const ops = [];
   const novaComanda = !c || !itensDe(c).length;
   const cab = { ...baseComanda(key), ...(novaComanda ? { abertaEm: agora, status: "aberta" } : {}) };
@@ -314,7 +314,7 @@ function enviarLogo(arq) {
 }
 
 /* ---------- lançar ---------- */
-function obsAtual(p) { if (!p || !p.churras) return ""; return [S.ponto, S.obs.trim()].filter(Boolean).join(" · ") }
+function obsAtual(p) { if (!p || !(p.churras || p.coz)) return ""; return [S.ponto, S.obs.trim()].filter(Boolean).join(" · ") }
 /* sabores: "Carne 25; Frango 22,50" -> [{nome, preco}] */
 function saboresDe(p) {
   return String(p && p.sabores || "").split(/[;\n]/).map(t => t.trim()).filter(Boolean).map(t => {
@@ -751,15 +751,15 @@ function painel() {
    <div class="p-corpo">
     ${pesoP ? `<div class="peso-resumo"><span>${its.length} ${its.length === 1 ? "item" : "itens"} na comanda</span><span>Total atual <b class="num">${brl(tot)}</b></span></div>` : `<div><p class="rotulo">Pedido</p>${its.length ? `<div class="itens">${its.map(i => `<div class="item"><div class="nm"><b>${esc(i.nome)}</b>${i.ch ? (pendente(i) > 0 ? `<span class="st-brasa">Na brasa${i.qtd > 1 ? " " + pendente(i) : ""}</span>` : `<span class="st-pronto">Pronto</span>`) : ""}${i.kz ? (pendenteCoz(i) > 0 ? `<span class="st-brasa">Na cozinha${i.qtd > 1 ? " " + pendenteCoz(i) : ""}</span>` : `<span class="st-pronto">Pronto na cozinha</span>`) : ""}
       ${S.editObs === i.id ? `<span class="obs-edit"><input id="obsEdit" value="${esc(S.obsEditVal ?? i.obs ?? "")}" maxlength="60" placeholder="Ex.: ao ponto, sem sal"><button class="btn peq ouro" data-act="obsSalvar" data-id="${i.id}">OK</button></span>`
-        : i.obs ? `<button class="obs" data-act="obsEditar" data-id="${i.id}">${esc(i.obs)}</button>` : i.ch ? `<button class="obs vazia" data-act="obsEditar" data-id="${i.id}">+ observação</button>` : ""}
+        : i.obs ? `<button class="obs" data-act="obsEditar" data-id="${i.id}">${esc(i.obs)}</button>` : i.ch || i.kz ? `<button class="obs vazia" data-act="obsEditar" data-id="${i.id}">+ observação</button>` : ""}
       <small class="num">${i.un === "kg" ? brl(i.preco) + "/kg" : brl(i.preco) + " cada"} · ${hora(i.t)}</small></div>
       ${i.un === "kg" ? `<div class="qtd"><span class="peso-tag num">${gTxt(i.qtd)}</span><button data-act="remover" data-id="${i.id}" aria-label="Remover">×</button></div>`
         : `<div class="qtd"><button data-act="menos" data-id="${i.id}" aria-label="Diminuir">−</button><span class="num">${i.qtd}</span><button data-act="mais" data-id="${i.id}" aria-label="Aumentar" ${bloqueado ? "disabled" : ""}>+</button></div>`}
       <b class="num">${brl(totalItem(i))}</b></div>`).join("")}</div>` : `<div class="vazio">Comanda vazia. Escolha um produto abaixo.</div>`}</div>`}
     ${S.closing || S.confirmCancel ? "" : bloqueado ? `<div class="aviso perigo" style="margin:0"><span>Licença vencida: não é possível lançar novos produtos.</span></div>`
       : pesoP ? viewPeso(pesoP) : S.sabor && prod(S.sabor) ? viewSabor(prod(S.sabor)) : `<div><p class="rotulo">Lançar produto</p>
-     <div class="ponto"><span>Ponto / obs. dos espetos:</span>${["", ...PONTOS].map(pt => `<button data-act="ponto" data-p="${pt}" aria-pressed="${S.ponto === pt}">${pt || "Normal"}</button>`).join("")}
-       <input id="obsNova" value="${esc(S.obs)}" maxlength="40" placeholder="Outra obs. (ex.: sem sal)" autocomplete="off"></div>
+     <div class="ponto"><span>Ponto / observação (espetos, porções e jantinhas):</span>${["", ...PONTOS].map(pt => `<button data-act="ponto" data-p="${pt}" aria-pressed="${S.ponto === pt}">${pt || "Normal"}</button>`).join("")}
+       <input id="obsNova" value="${esc(S.obs)}" maxlength="40" placeholder="Obs. (ex.: sem vinagrete, sem cebola)" autocomplete="off"></div>
      <input class="busca" id="busca" type="search" placeholder="Buscar produto…" value="${esc(S.q)}" autocomplete="off">
      <div class="abas">${cats.map(ct => `<button data-act="cat" data-c="${esc(ct)}" aria-pressed="${S.cat === ct}">${esc(ct)}</button>`).join("")}</div>
      <div class="prods">${lista.map(p => `<button class="prod${p.churras ? " brasa" : ""}" data-act="add" data-pid="${esc(p.id)}">${p.unidade === "kg" ? `<svg class="kg"><use href="#i-balanca"/></svg>` : p.churras ? `<svg class="kg"><use href="#i-fogo"/></svg>` : ""}<b>${esc(p.nome)}</b><span class="num">${saboresDe(p).length ? "a partir de " + brl(Math.min(...saboresDe(p).map(x => x.preco))) : brl(+p.preco) + (p.unidade === "kg" ? "/kg" : "")}</span></button>`).join("") || `<div class="vazio" style="grid-column:1/-1">${prods.length ? "Nenhum produto encontrado." : "Cadastre os produtos no Cardápio."}</div>`}</div></div>`}
