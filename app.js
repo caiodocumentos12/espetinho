@@ -5,7 +5,7 @@
    ===================================================================== */
 import { abrirBanco, INC, DEL } from "./banco.js";
 
-const VERSAO = "2.0";
+const VERSAO = "2.1";
 const M = window.MESTRE || {};
 const PAGAMENTOS = ["Dinheiro", "Pix", "Débito", "Crédito"];
 const PONTOS = ["Mal passado", "Ao ponto", "Bem passado"];
@@ -25,6 +25,7 @@ const arred = (v, c = 3) => Math.round(v * 10 ** c) / 10 ** c;
 const totalItem = i => Math.round(i.preco * i.qtd * 100) / 100;
 const nomeTipo = t => t === "mesa" ? "Mesa" : "Balcão";
 const pendente = i => i.ch ? Math.max(0, i.qtd - (i.feitos || 0)) : 0;
+const pendenteCoz = i => i.kz ? Math.max(0, i.qtd - (i.kf || 0)) : 0;
 const num = v => parseFloat(String(v ?? "").replace(",", "."));
 const guardar = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) { } };
 const lerLocal = k => { try { return localStorage.getItem(k) } catch (e) { return null } };
@@ -49,14 +50,14 @@ const CARDAPIO_INICIAL = [
   ["e16", "Queijo provolone",           12, "Espetos", 1, 1, 10],
   ["e17", "Língua",                      6, "Espetos", 1, 1, 10],
   // ── Jantinhas ──
-  ["j01", "Jantinha completa c/ espeto de 12", 27, "Jantinhas", 0, 0, 0],
-  ["j02", "Jantinha completa c/ espeto de 15", 30, "Jantinhas", 0, 0, 0],
+  ["j01", "Jantinha completa c/ espeto de 12", 27, "Jantinhas", 0, 0, 0, 1],
+  ["j02", "Jantinha completa c/ espeto de 15", 30, "Jantinhas", 0, 0, 0, 1],
   // ── Porções ──
-  ["p01", "Arroz porção grande",            15, "Porções", 0, 0, 0],
-  ["p02", "Arroz porção pequena",           10, "Porções", 0, 0, 0],
-  ["p03", "Feijão tropeiro porção grande",  25, "Porções", 0, 0, 0],
-  ["p04", "Feijão tropeiro porção pequena", 15, "Porções", 0, 0, 0],
-  ["p05", "Mandioca copo 350 ml",            5, "Porções", 0, 0, 0],
+  ["p01", "Arroz porção grande",            15, "Porções", 0, 0, 0, 1],
+  ["p02", "Arroz porção pequena",           10, "Porções", 0, 0, 0, 1],
+  ["p03", "Feijão tropeiro porção grande",  25, "Porções", 0, 0, 0, 1],
+  ["p04", "Feijão tropeiro porção pequena", 15, "Porções", 0, 0, 0, 1],
+  ["p05", "Mandioca copo 350 ml",            5, "Porções", 0, 0, 0, 1],
   // ── Bebidas (controlam estoque, não vão pra brasa) ──
   ["b01", "Guaraná",                5,    "Bebidas", 0, 1, 12],
   ["b02", "Coca-Cola 2 litros",    14,    "Bebidas", 0, 1, 6],
@@ -70,7 +71,7 @@ const CARDAPIO_INICIAL = [
   ["b10", "Heineken 330 ml",        7.50, "Bebidas", 0, 1, 12],
   ["b11", "Heineken 600 ml",       15,    "Bebidas", 0, 1, 12],
   ["b12", "Original 600 ml",       13,    "Bebidas", 0, 1, 12],
-].map(([id, nome, preco, cat, churras, controla, minimo]) => ({ id, nome, preco, unidade: "un", cat, churras: !!churras, controla: !!controla, minimo }));
+].map(([id, nome, preco, cat, churras, controla, minimo, coz]) => ({ id, nome, preco, unidade: "un", cat, churras: !!churras, coz: !!coz, controla: !!controla, minimo }));
 const ESTOQUE_INICIAL = { e01: 80, e02: 80, e03: 80, e04: 60, e05: 60, e06: 40, e07: 60, e08: 40, e09: 40, e10: 40, e11: 60, e12: 40, e13: 40, e14: 40, e15: 60, e16: 40, e17: 40, b01: 48, b02: 12, b03: 48, b04: 48, b05: 48, b06: 48, b07: 48, b08: 24, b09: 24, b10: 24, b11: 24, b12: 24 };
 
 let banco = null;
@@ -85,10 +86,13 @@ const S = {
 };
 const desligar = { loja: null, abertas: null, estoque: null, logo: null, fechadas: null, hoje: null };
 
-const modo = () => S.papel === "caixa" ? "" : S.papel === "churrasqueira" ? "churrasqueira" : "garcom";
+const modo = () => S.papel === "caixa" ? "" : S.papel === "churrasqueira" ? "churrasqueira" : S.papel === "cozinha" ? "cozinha" : "garcom";
 const ehCaixa = () => S.papel === "caixa" && S.caixaLiberado;
 const GARCOM = () => !ehCaixa();
 const CHURRAS = () => S.papel === "churrasqueira";
+const COZ = () => S.papel === "cozinha";
+const APARELHO = (() => { let d = lerLocal("me_aparelho"); if (!d) { d = Math.random().toString(36).slice(2, 10); guardar("me_aparelho", d) } return d })();
+S.avisos = []; let prontosVistos = null;
 
 function toast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 2800) }
 const cfg = () => (S.loja && S.loja.config) || { nome: "", numMesas: 20, numFichas: 20, taxaServico: 0, produtos: [] };
@@ -145,16 +149,19 @@ function addItem(key, p, extra = {}) {
     if (!(kg > 0 && kg <= 50)) { toast("Peso inválido"); return }
     const it = { pid: p.id, nome: p.nome, preco: p.preco, un: "kg", qtd: kg, t: agora, obs };
     if (p.churras) Object.assign(it, { ch: true, feitos: 0, tf: agora });
+    if (p.coz) Object.assign(it, { kz: true, kf: 0, ktf: agora, dev: APARELHO });
     ops.push({ op: "set", p: "abertas/" + key, d: { ...cab, itens: { [uid()]: it } } }, ...movEstoque(p.id, -kg));
   } else {
     const ex = itensDe(c).find(i => i.pid === p.id && i.un !== "kg" && (i.obs || "") === obs);
     if (ex) {
       const d = { qtd: INC(1) };
       if (ex.ch && (ex.feitos || 0) >= ex.qtd) d.tf = agora;
+      if (ex.kz) { d.dev = APARELHO; if ((ex.kf || 0) >= ex.qtd) d.ktf = agora }
       ops.push({ op: "set", p: "abertas/" + key, d: { ...cab, itens: { [ex.id]: d } } });
     } else {
       const it = { pid: p.id, nome: p.nome, preco: p.preco, un: "un", qtd: 1, t: agora, obs };
       if (p.churras) Object.assign(it, { ch: true, feitos: 0, tf: agora });
+      if (p.coz) Object.assign(it, { kz: true, kf: 0, ktf: agora, dev: APARELHO });
       ops.push({ op: "set", p: "abertas/" + key, d: { ...cab, itens: { [uid()]: it } } });
     }
     ops.push(...movEstoque(p.id, -1));
@@ -168,6 +175,7 @@ function mudarQtd(key, id, delta) {
   if (nova <= 0) return removerItem(key, id);
   const d = { qtd: INC(delta) };
   if (it.ch) { if (delta > 0 && (it.feitos || 0) >= it.qtd) d.tf = Date.now(); if ((it.feitos || 0) > nova) d.feitos = nova }
+  if (it.kz) { if (delta > 0) { d.dev = APARELHO; if ((it.kf || 0) >= it.qtd) d.ktf = Date.now() } if ((it.kf || 0) > nova) d.kf = nova }
   gravar([{ op: "set", p: "abertas/" + key, d: { ...baseComanda(key), itens: { [id]: d } } }, ...movEstoque(it.pid, -delta)]);
 }
 function removerItem(key, id) {
@@ -181,6 +189,31 @@ function marcarPronto(key, id) {
   const itens = {};
   for (const it of lista) if (it.ch) itens[it.id] = { feitos: it.qtd, prontoEm: Date.now() };
   if (Object.keys(itens).length) gravar([{ op: "set", p: "abertas/" + key, d: { itens } }]);
+}
+function marcarProntoCoz(key, id) {
+  const c = S.abertas[key]; if (!c) return;
+  const lista = id ? [{ id, ...(c.itens || {})[id] }] : itensDe(c);
+  const itens = {};
+  for (const it of lista) if (it.kz) itens[it.id] = { kf: it.qtd, kpe: Date.now() };
+  if (Object.keys(itens).length) gravar([{ op: "set", p: "abertas/" + key, d: { itens } }]);
+}
+/* aviso no celular do garçom quando a cozinha marca pronto */
+function verificarProntos() {
+  const atual = new Set(), novos = [];
+  for (const c of Object.values(S.abertas)) for (const i of itensDe(c)) {
+    if (!i.kz || !i.kpe || pendenteCoz(i) > 0) continue;
+    const k = c.id + ":" + i.id + ":" + i.kpe; atual.add(k);
+    if (prontosVistos && !prontosVistos.has(k) && (!i.dev || i.dev === APARELHO)) novos.push({ k, onde: nomeTipo(c.tipo) + " " + c.n, txt: i.qtd + "× " + i.nome });
+  }
+  prontosVistos = atual;
+  if (!novos.length || !(S.papel === "garcom" || ehCaixa())) return;
+  S.avisos.push(...novos);
+  try { if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 600]) } catch (e) { }
+  if (S.somLigado) bip();
+}
+function faixaAvisos() {
+  if (!S.avisos.length) return "";
+  return S.avisos.map((a, n) => `<div class="aviso pronto-coz"><span><b>Pronto na cozinha · ${esc(a.onde)}</b> ${esc(a.txt)}</span><button class="btn peq ouro" data-act="okAviso" data-n="${n}">Peguei</button></div>`).join("");
 }
 function fecharConta() {
   const key = S.open, c = S.abertas[key]; if (!c || !ehCaixa()) return;
@@ -228,7 +261,7 @@ function ouvirLoja() {
   });
   desligar.abertas = banco.ouvirColecao("abertas", null, (lista, meta) => {
     S.abertas = Object.fromEntries(lista.map(c => [c.id, { ...c, status: c.status || "aberta", abertaEm: c.abertaEm || Math.min(...itensDe(c).map(i => i.t), Date.now()) }]));
-    S.pendente = !!(meta && meta.pendente); render();
+    S.pendente = !!(meta && meta.pendente); verificarProntos(); render();
   });
   desligar.estoque = banco.ouvirDoc("dados/estoque", d => { S.estoque = d || {}; render() });
   desligar.logo = banco.ouvirDoc("dados/logo", d => { S.logo = d && d.img ? d.img : null; marca(); render() });
@@ -365,6 +398,7 @@ function telaPapel() {
     <h2>${esc(cfg().nome || "Mestre Espetinho")}</h2><p>Este aparelho vai ser usado como:</p>
     ${op("garcom", "Atendente", "Lança os pedidos nas mesas e no balcão.", "i-mesa")}
     ${op("churrasqueira", "Churrasqueira", "Mostra o que vai para a brasa. Fica perto da churrasqueira.", "i-fogo")}
+    ${op("cozinha", "Cozinha", "Mostra as porções e jantinhas para preparar. Avisa o garçom quando fica pronto.", "i-panela")}
     ${op("caixa", "Caixa", "Fecha as contas, vê o caixa do dia, estoque e cardápio. Pede o PIN.", "i-caixa")}
     <button class="btn limpo" data-act="sairConta">Sair da conta ${esc(S.usuario && S.usuario.email || "")}</button>
   </div></div>`;
@@ -380,7 +414,7 @@ function telaPin() {
     <div class="teclado">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-act="pinTecla" data-k="${n}">${n}</button>`).join("")}
       <button data-act="pinTecla" data-k="C" aria-label="Limpar">C</button><button data-act="pinTecla" data-k="0">0</button><button data-act="pinTecla" data-k="<" aria-label="Apagar">⌫</button></div>
     <button class="btn ouro bloco" data-act="pinOk">${temPin ? "Entrar no caixa" : P.etapa === 1 ? "Continuar" : "Criar PIN"}</button>
-    <button class="btn limpo bloco" data-act="trocarPapel">Usar como atendente ou churrasqueira</button>
+    <button class="btn limpo bloco" data-act="trocarPapel">Usar como atendente, churrasqueira ou cozinha</button>
     ${temPin ? `<small class="login-dica">Esqueceu o PIN? Saia da conta e entre de novo com o e-mail e a senha do espetinho: o sistema pede um PIN novo.</small>` : ""}
   </div></div>`;
 }
@@ -402,7 +436,7 @@ function liberarCaixa() { S.caixaLiberado = true; S.pin = { v: "", v2: "", etapa
 function bloquearCaixa() { S.caixaLiberado = false; guardar("me_caixa_ate", null); S.open = null; render() }
 
 /* ---------- telas: trabalho ---------- */
-const TITULOS = { mesas: "Salão", fichas: "Balcão", grelha: "Churrasqueira", caixa: "Caixa do dia", estoque: "Estoque", cardapio: "Cardápio", config: "Ajustes" };
+const TITULOS = { mesas: "Salão", fichas: "Balcão", grelha: "Churrasqueira", cozinha: "Cozinha", caixa: "Caixa do dia", estoque: "Estoque", cardapio: "Cardápio", config: "Ajustes" };
 
 function faixaLicenca() {
   const l = licenca(); if (!S.lojaPronta) return "";
@@ -467,6 +501,36 @@ function avisarSom(n) {
   if (!S.lojaPronta) return;
   if (ultimaFila !== null && n > ultimaFila && S.somLigado && (CHURRAS() || S.view === "grelha")) bip();
   ultimaFila = n;
+}
+function filaCozinha() {
+  const grupos = [];
+  for (const [key, c] of Object.entries(S.abertas)) {
+    const its = itensDe(c).filter(i => pendenteCoz(i) > 0);
+    if (!its.length) continue;
+    grupos.push({ key, c, its, desde: Math.min(...its.map(i => i.ktf || i.t)), qtd: its.reduce((s, i) => s + (i.un === "kg" ? 1 : pendenteCoz(i)), 0) });
+  }
+  return grupos.sort((a, b) => a.desde - b.desde);
+}
+let ultimaFilaCoz = null;
+function avisarSomCoz(n) {
+  if (!S.lojaPronta) return;
+  if (ultimaFilaCoz !== null && n > ultimaFilaCoz && S.somLigado && (COZ() || S.view === "cozinha")) bip();
+  ultimaFilaCoz = n;
+}
+function viewCozinha() {
+  const fila = filaCozinha();
+  const total = fila.reduce((s, g) => s + g.qtd, 0);
+  const cor = t => { const m = (Date.now() - t) / 60000; return m >= 25 ? "atrasado" : m >= 15 ? "demorando" : "" };
+  return `<div class="resumo"><span class="chip"><b class="num">${total}</b> no preparo</span><span class="chip"><b class="num">${fila.length}</b> ${fila.length === 1 ? "pedido" : "pedidos"}</span>
+    <button class="btn peq" data-act="som">${S.somLigado ? "Som de aviso: ligado" : "Som de aviso: desligado"}</button></div>
+  ${fila.length ? `<div class="grelha">${fila.map(g => { const nome = nomeTipo(g.c.tipo) + " " + g.c.n; return `<section class="pedido-brasa cartao ${cor(g.desde)}">
+    <header><h3>${esc(nome)}</h3><span class="num tempo">${minutos(g.desde)}</span></header>
+    <ul>${g.its.map(i => `<li><span class="q num">${i.un === "kg" ? gTxt(i.qtd) : pendenteCoz(i) + "×"}</span><span class="nm"><b>${esc(i.nome)}</b>${i.obs ? `<em>${esc(i.obs)}</em>` : ""}</span>
+      <button class="btn peq" data-act="prontoCoz" data-k="${g.key}" data-id="${i.id}">Pronto</button></li>`).join("")}</ul>
+    ${g.its.length > 1 ? `<button class="btn ouro tudo" data-act="prontoCozTudo" data-k="${g.key}" data-nome="${esc(nome)}">Tudo pronto</button>` : ""}
+  </section>` }).join("")}</div>`
+    : `<div class="vazio grande"><svg><use href="#i-panela"/></svg><b>Nenhuma porção para preparar</b>Os pedidos aparecem aqui assim que o atendente lança. Ao tocar em Pronto, o celular do garçom vibra.</div>`}
+  ${COZ() ? `<p class="dica-som">Toque em qualquer lugar da tela uma vez para liberar o som de aviso.</p>` : ""}`;
 }
 function viewGrelha() {
   const fila = filaChurrasqueira();
@@ -544,15 +608,15 @@ function viewEstoque() {
 function viewCardapio() {
   if (!S.draft) S.draft = (cfg().produtos || []).map(p => ({ ...p }));
   const d = S.draft;
-  return `<p style="color:var(--muted);margin:0 0 14px;max-width:72ch">Marque <b>Vai p/ brasa</b> nos produtos que vão para a churrasqueira: eles aparecem na tela da churrasqueira assim que o atendente lança. Marque <b>Controlar</b> para acompanhar o estoque. Produtos vendidos <b>por quilo</b> pedem o peso em gramas na hora de lançar.</p>
+  return `<p style="color:var(--muted);margin:0 0 14px;max-width:72ch">Marque <b>Vai p/ brasa</b> nos produtos que vão para a churrasqueira e <b>Vai p/ cozinha</b> nas porções e jantinhas: eles aparecem na tela certa assim que o atendente lança. Marque <b>Controlar</b> para acompanhar o estoque. Produtos vendidos <b>por quilo</b> pedem o peso em gramas na hora de lançar.</p>
   <div class="cartao cardapio-lista"><div>
-   <div class="prow cab"><span>Produto</span><span>Categoria</span><span>Vende por</span><span>Preço (R$)</span><span>Churrasqueira</span><span>Estoque</span><span>Mínimo</span><span></span></div>
+   <div class="prow cab"><span>Produto</span><span>Categoria</span><span>Vende por</span><span>Preço (R$)</span><span>Preparo</span><span>Estoque</span><span>Mínimo</span><span></span></div>
    ${d.map((p, i) => `<div class="prow">
      <input id="p-n-${p.id}" data-p="${i}" data-k="nome" value="${esc(p.nome)}" placeholder="Nome do produto" aria-label="Nome">
      <input id="p-c-${p.id}" data-p="${i}" data-k="cat" value="${esc(p.cat)}" placeholder="Categoria" aria-label="Categoria">
      <select id="p-u-${p.id}" data-p="${i}" data-k="unidade" aria-label="Vende por"><option value="un" ${p.unidade !== "kg" ? "selected" : ""}>Unidade</option><option value="kg" ${p.unidade === "kg" ? "selected" : ""}>Quilo</option></select>
      <input id="p-v-${p.id}" data-p="${i}" data-k="preco" value="${esc(typeof p.preco === "number" ? p.preco.toFixed(2).replace(".", ",") : p.preco)}" inputmode="decimal" placeholder="0,00" aria-label="Preço">
-     <label class="ck"><input type="checkbox" id="p-g-${p.id}" data-p="${i}" data-k="churras" ${p.churras ? "checked" : ""}>Vai p/ brasa</label>
+     <span class="ck-duo"><label class="ck"><input type="checkbox" id="p-g-${p.id}" data-p="${i}" data-k="churras" ${p.churras ? "checked" : ""}>Vai p/ brasa</label><label class="ck"><input type="checkbox" id="p-k-${p.id}" data-p="${i}" data-k="coz" ${p.coz ? "checked" : ""}>Vai p/ cozinha</label></span>
      <label class="ck"><input type="checkbox" id="p-e-${p.id}" data-p="${i}" data-k="controla" ${p.controla ? "checked" : ""}>Controlar</label>
      <input id="p-m-${p.id}" data-p="${i}" data-k="minimo" value="${esc(String(p.minimo ?? 0).replace(".", ","))}" inputmode="decimal" aria-label="Estoque mínimo" ${p.controla ? "" : "disabled"}>
      <button class="x" data-act="rmProd" data-i="${i}" aria-label="Remover ${esc(p.nome)}">×</button></div>`).join("") || `<div class="vazio" style="margin:12px">Nenhum produto ainda.</div>`}
@@ -595,13 +659,13 @@ function viewConfig() {
     ${pixHtml}</section>
 
   <section class="cartao bloco"><h3>Celulares do espetinho</h3>
-    <p>Em cada celular, abra o endereço abaixo, entre com o <b>mesmo e-mail e senha</b> e escolha se ele é atendente, churrasqueira ou caixa. Não precisa de computador ligado.</p>
+    <p>Em cada celular, abra o endereço abaixo, entre com o <b>mesmo e-mail e senha</b> e escolha se ele é atendente, churrasqueira, cozinha ou caixa. Não precisa de computador ligado.</p>
     <span class="endereco">${esc(location.href.split("#")[0].split("?")[0])}</span>
     <p><b>iPhone:</b> abra no Safari, toque em Compartilhar e em "Adicionar à Tela de Início".<br><b>Android:</b> no Chrome, toque nos três pontinhos e em "Instalar app" ou "Adicionar à tela inicial".</p>
     <p>Sem internet, o celular continua lançando e mandando para a churrasqueira assim que a internet voltar. Para os celulares conversarem entre si na hora, todos precisam estar com internet (Wi-Fi ou 4G).</p></section>
 
   <section class="cartao bloco"><h3>PIN do caixa</h3>
-    <p>O PIN protege o fechamento de contas, o caixa, o estoque e os ajustes. Os celulares dos atendentes e da churrasqueira não pedem PIN.</p>
+    <p>O PIN protege o fechamento de contas, o caixa, o estoque e os ajustes. Os celulares dos atendentes, da churrasqueira e da cozinha não pedem PIN.</p>
     <div class="linha"><button class="btn" data-act="novoPin">Trocar o PIN</button><button class="btn" data-act="bloquear">Bloquear o caixa agora</button></div></section>
 
   <section class="cartao bloco"><h3>Cópia dos dados</h3>
@@ -660,7 +724,7 @@ function painel() {
    <div class="p-topo"><h2>${nomeTipo(tipo)} ${n}</h2><span class="est ${st}">${st === "livre" ? "Livre" : st === "conta" ? "Pediu a conta" : "Aberta"}</span>
     ${c ? `<span style="color:var(--muted);font-size:13px" class="num">desde ${hora(c.abertaEm)}</span>` : ""}<button class="fechar" data-act="fechar" aria-label="Fechar">×</button></div>
    <div class="p-corpo">
-    ${pesoP ? `<div class="peso-resumo"><span>${its.length} ${its.length === 1 ? "item" : "itens"} na comanda</span><span>Total atual <b class="num">${brl(tot)}</b></span></div>` : `<div><p class="rotulo">Pedido</p>${its.length ? `<div class="itens">${its.map(i => `<div class="item"><div class="nm"><b>${esc(i.nome)}</b>${i.ch ? (pendente(i) > 0 ? `<span class="st-brasa">Na brasa${i.qtd > 1 ? " " + pendente(i) : ""}</span>` : `<span class="st-pronto">Pronto</span>`) : ""}
+    ${pesoP ? `<div class="peso-resumo"><span>${its.length} ${its.length === 1 ? "item" : "itens"} na comanda</span><span>Total atual <b class="num">${brl(tot)}</b></span></div>` : `<div><p class="rotulo">Pedido</p>${its.length ? `<div class="itens">${its.map(i => `<div class="item"><div class="nm"><b>${esc(i.nome)}</b>${i.ch ? (pendente(i) > 0 ? `<span class="st-brasa">Na brasa${i.qtd > 1 ? " " + pendente(i) : ""}</span>` : `<span class="st-pronto">Pronto</span>`) : ""}${i.kz ? (pendenteCoz(i) > 0 ? `<span class="st-brasa">Na cozinha${i.qtd > 1 ? " " + pendenteCoz(i) : ""}</span>` : `<span class="st-pronto">Pronto na cozinha</span>`) : ""}
       ${S.editObs === i.id ? `<span class="obs-edit"><input id="obsEdit" value="${esc(S.obsEditVal ?? i.obs ?? "")}" maxlength="60" placeholder="Ex.: ao ponto, sem sal"><button class="btn peq ouro" data-act="obsSalvar" data-id="${i.id}">OK</button></span>`
         : i.obs ? `<button class="obs" data-act="obsEditar" data-id="${i.id}">${esc(i.obs)}</button>` : i.ch ? `<button class="obs vazia" data-act="obsEditar" data-id="${i.id}">+ observação</button>` : ""}
       <small class="num">${i.un === "kg" ? brl(i.preco) + "/kg" : brl(i.preco) + " cada"} · ${hora(i.t)}</small></div>
@@ -697,6 +761,7 @@ function render() {
   document.documentElement.dataset.modo = modo();
   const ae = document.activeElement; const aid = ae && ae.id; const sel = aid && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
   if (CHURRAS()) S.view = "grelha";
+  else if (COZ()) S.view = "cozinha";
   else if (!ehCaixa() && !["mesas", "fichas", "grelha"].includes(S.view)) S.view = "mesas";
   document.querySelectorAll(".menu button").forEach(b => b.setAttribute("aria-current", b.dataset.v === S.view));
   const ab = Object.values(S.abertas).filter(c => itensDe(c).length);
@@ -705,18 +770,21 @@ function render() {
   const nFila = filaChurrasqueira().reduce((s, g) => s + g.qtd, 0);
   document.getElementById("bGrelha").textContent = nFila || "";
   avisarSom(nFila);
+  const nCoz = filaCozinha().reduce((s, g) => s + g.qtd, 0);
+  const bc = document.getElementById("bCozinha"); if (bc) bc.textContent = nCoz || "";
+  avisarSomCoz(nCoz);
   const baixos = (cfg().produtos || []).filter(p => p.controla && situacao(p).cls !== "ok").length;
   document.getElementById("bEstoque").textContent = baixos || "";
   document.getElementById("titulo").textContent = TITULOS[S.view];
-  const sub = { mesas: `${cfg().numMesas} mesas`, fichas: `${cfg().numFichas} comandas de balcão`, grelha: "Pedidos que vão para a brasa", caixa: dataBR(S.dia), estoque: "Atualizado a cada pedido", cardapio: `${(cfg().produtos || []).length} produtos`, config: "Espetinho, licença e celulares" };
-  document.getElementById("subtitulo").textContent = CHURRAS() ? "Toque em Pronto quando o espeto sair da brasa" : !ehCaixa() ? "Modo atendente" : sub[S.view];
+  const sub = { mesas: `${cfg().numMesas} mesas`, fichas: `${cfg().numFichas} comandas de balcão`, grelha: "Pedidos que vão para a brasa", cozinha: "Porções e jantinhas para preparar", caixa: dataBR(S.dia), estoque: "Atualizado a cada pedido", cardapio: `${(cfg().produtos || []).length} produtos`, config: "Espetinho, licença e celulares" };
+  document.getElementById("subtitulo").textContent = CHURRAS() ? "Toque em Pronto quando o espeto sair da brasa" : COZ() ? "Toque em Pronto e o garçom é avisado no celular" : !ehCaixa() ? "Modo atendente" : sub[S.view];
   const l = licenca(); const pill = document.getElementById("licPill");
   pill.className = "lic" + (l.ativo ? "" : " alerta"); pill.innerHTML = l.modo === "licenca" ? `<b>Licença ativa</b>até ${dataBR(l.validade)}` : l.modo === "teste" ? `<b>Período de teste</b>${l.dias} dia(s) restante(s)` : `<b>Licença vencida</b>Fale com o suporte`;
   sincronia();
-  document.getElementById("faixa").innerHTML = (banco.demo && ehCaixa() ? `<div class="aviso amarelo"><span><b>Modo demonstração:</b> os dados ficam só neste aparelho. Para usar em vários celulares, configure o Firebase.</span></div>` : "") + faixaLicenca();
+  document.getElementById("faixa").innerHTML = (banco.demo && ehCaixa() ? `<div class="aviso amarelo"><span><b>Modo demonstração:</b> os dados ficam só neste aparelho. Para usar em vários celulares, configure o Firebase.</span></div>` : "") + faixaLicenca() + faixaAvisos();
   let h = "";
   if (S.err) h += `<div class="aviso perigo"><span>${esc(S.err)}</span></div>`;
-  h += ({ mesas: () => viewGrade("mesa"), fichas: () => viewGrade("ficha"), grelha: viewGrelha, caixa: viewCaixa, estoque: viewEstoque, cardapio: viewCardapio, config: viewConfig })[S.view]();
+  h += ({ mesas: () => viewGrade("mesa"), fichas: () => viewGrade("ficha"), grelha: viewGrelha, cozinha: viewCozinha, caixa: viewCaixa, estoque: viewEstoque, cardapio: viewCardapio, config: viewConfig })[S.view]();
   document.getElementById("app").innerHTML = h;
   document.getElementById("panelRoot").innerHTML = painel();
   document.body.style.overflow = S.open ? "hidden" : "";
@@ -768,6 +836,9 @@ document.addEventListener("click", async e => {
       gravar([{ op: "set", p: "abertas/" + S.open, d: { itens: { [id]: { obs: v } } } }]); render(); break }
     case "pronto": marcarPronto(b.dataset.k, b.dataset.id); break;
     case "prontoTudo": marcarPronto(b.dataset.k); toast(b.dataset.nome + " pronta"); break;
+    case "prontoCoz": marcarProntoCoz(b.dataset.k, b.dataset.id); break;
+    case "prontoCozTudo": marcarProntoCoz(b.dataset.k); toast(b.dataset.nome + ": tudo pronto"); break;
+    case "okAviso": S.avisos.splice(+b.dataset.n, 1); render(); break;
     case "som": S.somLigado = !S.somLigado; guardar("me_som", S.somLigado ? "1" : "0"); if (S.somLigado) bip(); render(); break;
     case "printPrevia": { const c = S.abertas[S.open]; if (c) imprimir({ ...baseComanda(S.open), itens: itensDe(c), total: totalDe(c), fechadaEm: Date.now() }); break }
     case "printUlt": if (S.ultimo) imprimir(S.ultimo); break;
@@ -788,7 +859,7 @@ document.addEventListener("click", async e => {
     case "copiar": { const el = document.getElementById(b.dataset.alvo); const t = el ? el.textContent : ""; try { await navigator.clipboard.writeText(t); toast("Copiado") } catch (er) { const r = document.createRange(); r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); toast("Selecionado. Use copiar.") } break }
     // entrada
     case "lgModo": Object.assign(S.login, { modo: b.dataset.m, erro: "", ok: "" }); render(); break;
-    case "papel": S.papel = b.dataset.p; guardar("me_papel", S.papel); S.caixaLiberado = S.papel === "caixa" && caixaJaLiberado(); S.view = S.papel === "churrasqueira" ? "grelha" : "mesas"; S.open = null; render(); break;
+    case "papel": S.papel = b.dataset.p; guardar("me_papel", S.papel); S.caixaLiberado = S.papel === "caixa" && caixaJaLiberado(); S.view = S.papel === "churrasqueira" ? "grelha" : S.papel === "cozinha" ? "cozinha" : "mesas"; S.open = null; render(); break;
     case "trocarPapel": S.papel = ""; guardar("me_papel", null); S.caixaLiberado = false; guardar("me_caixa_ate", null); S.open = null; render(); break;
     case "pinTecla": { const P = S.pin; const k = b.dataset.k; const campo = P.etapa === 1 ? "v" : "v2"; let v = P[campo]; if (k === "C") v = ""; else if (k === "<") v = v.slice(0, -1); else if (v.length < 6) v += k; P[campo] = v; P.erro = ""; render(); break }
     case "pinOk": confirmarPin(); break;
@@ -813,7 +884,7 @@ function salvarCardapio() {
   const produtos = S.draft.filter(p => p && String(p.nome || "").trim()).map(p => ({
     id: String(p.id || uid()), nome: String(p.nome).trim().slice(0, 80), preco: Math.max(0, num(p.preco) || 0),
     unidade: p.unidade === "kg" ? "kg" : "un", cat: String(p.cat || "Outros").trim().slice(0, 40) || "Outros",
-    controla: !!p.controla, churras: !!p.churras, minimo: Math.max(0, num(p.minimo) || 0),
+    controla: !!p.controla, churras: !!p.churras, coz: !!p.coz, minimo: Math.max(0, num(p.minimo) || 0),
   }));
   gravar([{ op: "set", p: "", d: { config: { produtos } } }], "Cardápio salvo"); S.draft = null; render();
 }
