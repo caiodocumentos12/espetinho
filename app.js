@@ -557,7 +557,7 @@ function viewCardapio() {
      <input id="p-m-${p.id}" data-p="${i}" data-k="minimo" value="${esc(String(p.minimo ?? 0).replace(".", ","))}" inputmode="decimal" aria-label="Estoque mínimo" ${p.controla ? "" : "disabled"}>
      <button class="x" data-act="rmProd" data-i="${i}" aria-label="Remover ${esc(p.nome)}">×</button></div>`).join("") || `<div class="vazio" style="margin:12px">Nenhum produto ainda.</div>`}
   </div></div>
-  <div class="linha" style="margin-top:16px;max-width:520px"><button class="btn" data-act="addProd">+ Adicionar produto</button><button class="btn ouro" data-act="salvarCardapio">Salvar cardápio</button></div>
+  <div class="linha" style="margin-top:16px;max-width:520px"><button class="btn" data-act="addProd">+ Adicionar produto</button><button class="btn ouro" data-act="salvarCardapio">Salvar cardápio</button><button class="btn" data-act="cardapioPadrao">Carregar cardápio novo</button></div>
   <p style="color:var(--muted);font-size:13px">Mudanças de preço valem para os próximos pedidos. O que já foi lançado mantém o preço da hora.</p>`;
 }
 
@@ -779,6 +779,7 @@ document.addEventListener("click", async e => {
     case "estAbrir": S.estForm = { pid: b.dataset.pid, tipo: b.dataset.t, v: "" }; render(); document.getElementById("estQtd")?.focus(); break;
     case "estCancelar": S.estForm = null; render(); break;
     case "estSalvar": salvarEstoque(); break;
+    case "cardapioPadrao": S.draft = CARDAPIO_INICIAL.map(p => ({ ...p })); render(); toast("Cardápio novo carregado. Confira e toque em Salvar cardápio."); break;
     case "addProd": S.draft.push({ id: uid(), nome: "", preco: "", unidade: "un", cat: S.draft.at(-1)?.cat || "", churras: S.draft.at(-1)?.cat === "Espetos", controla: false, minimo: 0 }); render(); document.getElementById("p-n-" + S.draft.at(-1).id)?.focus(); break;
     case "rmProd": S.draft.splice(+b.dataset.i, 1); render(); break;
     case "salvarCardapio": salvarCardapio(); break;
