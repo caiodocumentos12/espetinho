@@ -1,0 +1,42 @@
+rules_version = '2';
+// =====================================================================
+//  MESTRE ESPETINHO - regras de segurança do Firebase
+//  Cole este texto em: Console do Firebase > Firestore Database > Regras > Publicar
+//  - Cada espetinho (conta) só vê e mexe nos próprios dados.
+//  - Ninguém consegue mudar a própria licença: só o Caio (admin).
+//  - Com a licença vencida há mais de 3 dias, a conta só consegue ler.
+//  Troque o e-mail abaixo se o seu e-mail de administrador for outro.
+// =====================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function logado() { return request.auth != null; }
+    function admin() {
+      return logado() && request.auth.token.email == "caiodocumentos12@gmail.com"
+        && request.auth.token.email_verified == true;
+    }
+    function dono(uid) { return logado() && request.auth.uid == uid; }
+    function licencaEmDia(uid) {
+      return get(/databases/$(database)/documents/lojas/$(uid)).data.licenca.fim
+        > request.time.toMillis() - 3 * 86400000;
+    }
+
+    match /lojas/{uid} {
+      allow read: if dono(uid) || admin();
+      // conta nova: só pode nascer com teste de no máximo 8 dias
+      allow create: if dono(uid)
+        && request.resource.data.licenca.plano == "teste"
+        && request.resource.data.licenca.fim is number
+        && request.resource.data.licenca.fim <= request.time.toMillis() + 8 * 86400000;
+      // o espetinho muda nome, cardápio e PIN, mas nunca a licença
+      allow update: if admin()
+        || (dono(uid) && request.resource.data.licenca == resource.data.licenca);
+      allow delete: if admin();
+
+      match /{resto=**} {
+        allow read: if dono(uid) || admin();
+        allow write: if admin() || (dono(uid) && licencaEmDia(uid));
+      }
+    }
+  }
+}

@@ -1,0 +1,94 @@
+MESTRE ESPETINHO 2.0 - APLICATIVO NA NUVEM
+==========================================
+Funciona em celular Android, iPhone, tablet e computador, pelo navegador.
+NAO precisa de computador ligado no espetinho. Os dados ficam no Firebase
+(Google). Sem internet, cada celular continua lancando e envia quando ela volta.
+
+TESTAR AGORA (sem configurar nada)
+  Enquanto o arquivo config.js estiver com "firebase: null", o aplicativo
+  abre em MODO DEMONSTRACAO: funciona so no aparelho onde foi aberto.
+  Serve para testar e mostrar ao cliente.
+
+------------------------------------------------------------------
+PARTE 1 - CRIAR O FIREBASE (uma vez so, serve para todos os clientes)
+------------------------------------------------------------------
+ 1. Entre em https://console.firebase.google.com com o seu Gmail.
+ 2. "Criar um projeto" > nome: mestre-espetinho > pode desligar o
+    Google Analytics > Criar.
+ 3. Menu Criacao > Authentication > Vamos comecar >
+    "E-mail/senha" > Ativar > Salvar.
+ 4. Menu Criacao > Firestore Database > Criar banco de dados >
+    local: southamerica-east1 (Sao Paulo) > modo de producao > Criar.
+ 5. Ainda no Firestore, aba "Regras": apague o que estiver la, cole
+    todo o conteudo do arquivo firestore.rules e clique em Publicar.
+ 6. Engrenagem (Configuracoes do projeto) > em "Seus apps" clique no
+    icone </> (Web) > apelido: espetinho > Registrar app.
+    Aparece um bloco "firebaseConfig = { apiKey: ... }".
+ 7. Abra o arquivo config.js e troque "firebase: null," pelos dados
+    copiados, assim:
+       firebase: {
+         apiKey: "...",
+         authDomain: "...",
+         projectId: "...",
+         storageBucket: "...",
+         messagingSenderId: "...",
+         appId: "..."
+       },
+    (Esses dados nao sao senha: podem ficar no site.)
+
+------------------------------------------------------------------
+PARTE 2 - COLOCAR NO AR (GitHub Pages, gratis)
+------------------------------------------------------------------
+ 1. No GitHub (usuario caiodocumentos12) crie um repositorio PUBLICO
+    chamado espetinho.
+ 2. "Add file" > "Upload files" > arraste TODOS os arquivos desta pasta
+    (index.html, app.js, banco.js, config.js, ...) > Commit.
+ 3. Settings > Pages > Branch: main / (root) > Save.
+    Em 1 ou 2 minutos o endereco fica pronto:
+       https://caiodocumentos12.github.io/espetinho/
+ 4. VOLTE no Firebase: Authentication > Configuracoes > Dominios
+    autorizados > Adicionar dominio > caiodocumentos12.github.io
+    (sem isso o login nao funciona).
+
+------------------------------------------------------------------
+PARTE 3 - SUA CONTA DE ADMINISTRADOR
+------------------------------------------------------------------
+ 1. Abra o endereco do aplicativo e crie uma conta com
+    caiodocumentos12@gmail.com (o e-mail que esta em config.js e
+    em firestore.rules).
+ 2. Abra .../espetinho/admin.html, entre e clique em
+    "Enviar e-mail de verificacao". Confirme no Gmail, saia e entre de novo.
+ 3. Pronto: o painel lista todos os espetinhos, com o codigo, o plano e
+    o vencimento. "+30 dias" renova; "Bloquear" corta.
+
+------------------------------------------------------------------
+NO ESPETINHO DO CLIENTE
+------------------------------------------------------------------
+ 1. No primeiro celular, abra o endereco e toque em "Criar conta"
+    com o e-mail do espetinho e uma senha. Comeca o teste de 7 dias
+    com o cardapio de espetinho pronto.
+ 2. Em TODOS os outros celulares: mesmo endereco, mesmo e-mail e senha.
+ 3. Cada celular escolhe a funcao: Atendente, Churrasqueira ou Caixa.
+    O caixa cria um PIN de 4 a 6 numeros no primeiro acesso.
+ 4. Instalar como aplicativo:
+      iPhone: Safari > Compartilhar > "Adicionar a Tela de Inicio".
+      Android: Chrome > tres pontinhos > "Instalar app".
+ 5. Na primeira vez em cada celular e preciso ter internet.
+
+LICENCA E PIX
+  O cliente paga pelo QR Code em Ajustes > Licenca e manda o comprovante
+  e o codigo da conta no WhatsApp. Voce renova no admin.html e a licenca
+  chega sozinha em todos os celulares dele. Vencida ha mais de 3 dias,
+  a conta so consegue ver os dados (nao lanca nem fecha).
+
+ATUALIZAR O APLICATIVO
+  Mude os arquivos no repositorio do GitHub. Os celulares pegam a versao
+  nova sozinhos na proxima vez que abrirem com internet.
+
+LIMITES DO PLANO GRATIS DO FIREBASE (Spark)
+  Por dia, para TODOS os clientes juntos: 20 mil gravacoes e 50 mil
+  leituras. Um espetinho movimentado usa algo como 1 a 3 mil gravacoes por
+  dia. Quando tiver muitos clientes, mude para o plano Blaze (paga so o que
+  passar do gratis, costuma ser poucos reais por mes).
+
+O cupom impresso NAO e documento fiscal.

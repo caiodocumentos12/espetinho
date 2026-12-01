@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Painel do suporte · Mestre Espetinho</title>
+<link rel="icon" href="./icone-192.png">
+<link rel="stylesheet" href="./estilo.css">
+<style>
+  body{padding:20px max(16px,env(safe-area-inset-left))}
+  .topo-adm{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  .topo-adm h1{margin:0;font-family:var(--fd);font-size:24px;flex:1}
+  .caixa-login{max-width:380px;margin:40px auto;padding:24px;display:flex;flex-direction:column;gap:12px}
+  .lojas td small{color:var(--muted)}
+  .acoes{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .busca-adm{max-width:320px}
+</style>
+</head>
+<body>
+<div id="raiz"><p style="color:var(--muted)">Carregando…</p></div>
+<div id="toast" class="toast" hidden role="status"></div>
+<script src="./config.js"></script>
+<script type="module">
+import { abrirBanco } from "./banco.js";
+const DIA = 86400000;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const data = t => t ? new Date(t).toLocaleDateString("pt-BR") : "—";
+const raiz = document.getElementById("raiz");
+function toast(m) { const t = document.getElementById("toast"); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3000) }
+let banco, usuario, lojas = [], filtro = "";
+
+function telaLogin(erro = "") {
+  raiz.innerHTML = `<form class="cartao caixa-login" id="f"><h2 style="margin:0">Painel do suporte</h2>
+    <p style="margin:0;color:var(--muted)">Entre com o e-mail de administrador (${esc(window.MESTRE.admin)}).</p>
+    <label class="campo">E-mail<input id="em" type="email" value="${esc(window.MESTRE.admin)}"></label>
+    <label class="campo">Senha<input id="se" type="password"></label>
+    ${erro ? `<div class="aviso perigo" style="margin:0"><span>${esc(erro)}</span></div>` : ""}
+    <button class="btn ouro">Entrar</button>
+    <small style="color:var(--muted)">Primeira vez? Crie a sua conta abrindo o aplicativo normal com este e-mail, depois volte aqui.</small></form>`;
+  document.getElementById("f").onsubmit = async e => {
+    e.preventDefault();
+    try { await banco.entrar(document.getElementById("em").value.trim(), document.getElementById("se").value) }
+    catch (er) { telaLogin("E-mail ou senha incorretos.") }
+  };
+}
+async function carregar() {
+  try { lojas = await banco.listarLojas(); desenhar() }
+  catch (e) { raiz.innerHTML = `<div class="aviso perigo"><span>Sem permissão para listar os espetinhos. Confira se as regras do Firebase foram publicadas e se o seu e-mail foi verificado.</span></div>${verificar()}<button class="btn" id="sair">Sair</button>`; ligarBasicos() }
+}
+const verificar = () => usuario && !usuario.verificado ? `<div class="aviso amarelo"><span>O seu e-mail ainda não foi verificado. Sem isso as regras não deixam você renovar licenças.</span><button class="btn peq" id="verif">Enviar e-mail de verificação</button></div>` : "";
+function ligarBasicos() {
+  document.getElementById("sair")?.addEventListener("click", () => banco.sair());
+  document.getElementById("verif")?.addEventListener("click", async () => { await banco.verificarEmail(); toast("E-mail enviado. Depois de confirmar, saia e entre de novo aqui.") });
+}
+function desenhar() {
+  const agora = Date.now(); const f = filtro.toLowerCase();
+  const lista = lojas.filter(l => !f || (l.config?.nome || "").toLowerCase().includes(f) || (l.email || "").toLowerCase().includes(f) || l.id.toLowerCase().startsWith(f))
+    .sort((a, b) => (a.licenca?.fim || 0) - (b.licenca?.fim || 0));
+  const ativos = lojas.filter(l => (l.licenca?.fim || 0) > agora && l.licenca?.plano === "mensal").length;
+  raiz.innerHTML = `<div class="topo-adm"><h1>Mestre Espetinho · clientes</h1><button class="btn" id="rec">Atualizar</button><button class="btn limpo" id="sair">Sair</button></div>
+  ${verificar()}
+  <div class="resumo"><span class="chip"><b>${lojas.length}</b> contas</span><span class="chip"><b>${ativos}</b> pagando</span>
+    <span class="chip"><b>${lojas.filter(l => l.licenca?.plano === "teste" && (l.licenca?.fim || 0) > agora).length}</b> em teste</span>
+    <input class="inp busca-adm" id="filtro" placeholder="Buscar por nome, e-mail ou código" value="${esc(filtro)}"></div>
+  <div class="cartao tabela"><table class="lojas"><thead><tr><th>Espetinho</th><th>Código</th><th>Plano</th><th>Vence</th><th class="r">Renovar</th></tr></thead><tbody>
+  ${lista.map(l => { const fim = l.licenca?.fim || 0; const venc = fim < agora; const dias = Math.ceil((fim - agora) / DIA);
+    return `<tr><td><b>${esc(l.config?.nome || "(sem nome)")}</b><br><small>${esc(l.email || "")} · desde ${data(l.criadaEm)}</small></td>
+    <td class="num"><b>${esc(l.id.slice(0, 8).toUpperCase())}</b></td>
+    <td>${l.licenca?.plano === "mensal" ? "Mensal" + (l.licenca.preco ? " · R$ " + l.licenca.preco : "") : "Teste"}</td>
+    <td class="num"><span class="pill ${venc ? "zero" : dias <= 5 ? "baixo" : "ok"}">${data(fim)}</span><br><small>${venc ? "vencida" : dias + " dia(s)"}</small></td>
+    <td><div class="acoes"><button class="btn ouro peq" data-ren="${l.id}" data-d="30">+30 dias</button><button class="btn peq" data-ren="${l.id}" data-d="7">+7 dias</button><button class="btn limpo peq" data-ren="${l.id}" data-d="0">Bloquear</button></div></td></tr>` }).join("")
+    || `<tr><td colspan="5" class="vazio">Nenhuma conta encontrada.</td></tr>`}
+  </tbody></table></div>
+  <p style="color:var(--muted);font-size:13px">O cliente informa o código que aparece em Ajustes > Licença. "+30 dias" conta a partir do vencimento (ou de hoje, se já venceu). A renovação chega sozinha em todos os celulares do cliente.</p>`;
+  ligarBasicos();
+  document.getElementById("rec").onclick = carregar;
+  document.getElementById("filtro").oninput = e => { filtro = e.target.value; const p = e.target.selectionStart; desenhar(); const i = document.getElementById("filtro"); i.focus(); i.setSelectionRange(p, p) };
+  raiz.querySelectorAll("[data-ren]").forEach(b => b.onclick = async () => {
+    const l = lojas.find(x => x.id === b.dataset.ren); const d = +b.dataset.d;
+    const base = Math.max(Date.now(), l.licenca?.fim || 0);
+    const fim = d ? new Date(new Date(base + d * DIA).setHours(23, 59, 59, 0)).getTime() : Date.now() - 4 * DIA;
+    if (!d && !confirm(`Bloquear ${l.config?.nome || l.email}? Os celulares param de lançar pedidos.`)) return;
+    const preco = d === 30 ? (+prompt("Valor da mensalidade (R$):", l.licenca?.preco || window.MESTRE.suporte?.valor || 300) || 0) : (l.licenca?.preco || 0);
+    try { await banco.renovar(l.id, fim, preco); toast(d ? `Renovado até ${data(fim)}` : "Conta bloqueada"); carregar() }
+    catch (e) { toast("Não foi possível: " + (e.code || e.message)) }
+  });
+}
+(async () => {
+  if (!window.MESTRE?.firebase) { raiz.innerHTML = `<div class="aviso amarelo"><span>O painel só funciona depois de colocar os dados do Firebase no arquivo config.js.</span></div>`; return }
+  banco = await abrirBanco();
+  banco.aoMudarUsuario(u => {
+    usuario = u;
+    if (!u) return telaLogin();
+    if ((u.email || "").toLowerCase() !== (window.MESTRE.admin || "").toLowerCase()) { raiz.innerHTML = `<div class="aviso perigo"><span>Esta conta (${esc(u.email)}) não é a de administrador.</span></div><button class="btn" id="sair">Sair</button>`; ligarBasicos(); return }
+    carregar();
+  });
+})();
+</script>
+</body>
+</html>
