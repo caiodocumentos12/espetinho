@@ -30,17 +30,48 @@ const guardar = (k, v) => { try { v == null ? localStorage.removeItem(k) : local
 const lerLocal = k => { try { return localStorage.getItem(k) } catch (e) { return null } };
 
 const CARDAPIO_INICIAL = [
-  ["e01", "Espeto de carne", 10, "Espetos", 1, 1, 20], ["e02", "Espeto de frango", 9, "Espetos", 1, 1, 20],
-  ["e03", "Espeto de linguiça", 9, "Espetos", 1, 1, 20], ["e04", "Coração de frango", 10, "Espetos", 1, 1, 15],
-  ["e05", "Kafta", 11, "Espetos", 1, 1, 10], ["e06", "Medalhão de frango com bacon", 12, "Espetos", 1, 1, 10],
-  ["e07", "Queijo coalho", 9, "Espetos", 1, 1, 15], ["e08", "Pão de alho", 6, "Espetos", 1, 1, 15],
-  ["a01", "Jantinha (arroz, feijão tropeiro, mandioca e vinagrete)", 15, "Acompanhamentos", 0, 0, 0],
-  ["a02", "Porção de mandioca", 18, "Acompanhamentos", 0, 0, 0], ["a03", "Vinagrete extra", 4, "Acompanhamentos", 0, 0, 0],
-  ["b01", "Cerveja lata", 6, "Bebidas", 0, 1, 24], ["b02", "Cerveja 600 ml", 13, "Bebidas", 0, 1, 24],
-  ["b03", "Long neck", 9, "Bebidas", 0, 1, 12], ["b04", "Refrigerante lata", 6, "Bebidas", 0, 1, 12],
-  ["b05", "Refrigerante 2 L", 14, "Bebidas", 0, 1, 6], ["b06", "Água mineral", 4, "Bebidas", 0, 1, 12], ["b07", "Suco natural", 8, "Bebidas", 0, 0, 0],
+  // ── Espetos (vão pra brasa, controlam estoque) ──
+  ["e01", "Carne (colchão mole)",      12, "Espetos", 1, 1, 20],
+  ["e02", "Frango com bacon",           12, "Espetos", 1, 1, 20],
+  ["e03", "Linguiça",                   12, "Espetos", 1, 1, 20],
+  ["e04", "Kafta",                      12, "Espetos", 1, 1, 15],
+  ["e05", "Coração",                    12, "Espetos", 1, 1, 15],
+  ["e06", "Picanha montada",            15, "Espetos", 1, 1, 10],
+  ["e07", "Asinha de frango",           12, "Espetos", 1, 1, 15],
+  ["e08", "Cupim",                      15, "Espetos", 1, 1, 10],
+  ["e09", "Carne de sol",               15, "Espetos", 1, 1, 10],
+  ["e10", "Coração com bacon",          15, "Espetos", 1, 1, 10],
+  ["e11", "Linguiça mista apimentada",  12, "Espetos", 1, 1, 15],
+  ["e12", "Filé com bacon",             15, "Espetos", 1, 1, 10],
+  ["e13", "Contra filé",                15, "Espetos", 1, 1, 10],
+  ["e14", "Romeu e Julieta",            12, "Espetos", 1, 1, 10],
+  ["e15", "Queijo coalho",               7, "Espetos", 1, 1, 15],
+  ["e16", "Queijo provolone",           12, "Espetos", 1, 1, 10],
+  ["e17", "Língua",                      6, "Espetos", 1, 1, 10],
+  // ── Jantinhas ──
+  ["j01", "Jantinha completa c/ espeto de 12", 27, "Jantinhas", 0, 0, 0],
+  ["j02", "Jantinha completa c/ espeto de 15", 30, "Jantinhas", 0, 0, 0],
+  // ── Porções ──
+  ["p01", "Arroz porção grande",            15, "Porções", 0, 0, 0],
+  ["p02", "Arroz porção pequena",           10, "Porções", 0, 0, 0],
+  ["p03", "Feijão tropeiro porção grande",  25, "Porções", 0, 0, 0],
+  ["p04", "Feijão tropeiro porção pequena", 15, "Porções", 0, 0, 0],
+  ["p05", "Mandioca copo 350 ml",            5, "Porções", 0, 0, 0],
+  // ── Bebidas (controlam estoque, não vão pra brasa) ──
+  ["b01", "Guaraná",                5,    "Bebidas", 0, 1, 12],
+  ["b02", "Coca-Cola 2 litros",    14,    "Bebidas", 0, 1, 6],
+  ["b03", "Coca-Cola 600 ml",       7,    "Bebidas", 0, 1, 24],
+  ["b04", "Coca-Cola lata",         9,    "Bebidas", 0, 1, 24],
+  ["b05", "Antártica lata",         4,    "Bebidas", 0, 1, 24],
+  ["b06", "Brahma lata",            4,    "Bebidas", 0, 1, 24],
+  ["b07", "Água s/ gás",            2,    "Bebidas", 0, 1, 24],
+  ["b08", "Água c/ gás",            3,    "Bebidas", 0, 1, 24],
+  ["b09", "Heineken 250 ml shot",   6.50, "Bebidas", 0, 1, 12],
+  ["b10", "Heineken 330 ml",        7.50, "Bebidas", 0, 1, 12],
+  ["b11", "Heineken 600 ml",       15,    "Bebidas", 0, 1, 12],
+  ["b12", "Original 600 ml",       13,    "Bebidas", 0, 1, 12],
 ].map(([id, nome, preco, cat, churras, controla, minimo]) => ({ id, nome, preco, unidade: "un", cat, churras: !!churras, controla: !!controla, minimo }));
-const ESTOQUE_INICIAL = { e01: 80, e02: 80, e03: 60, e04: 50, e05: 40, e06: 40, e07: 50, e08: 50, b01: 96, b02: 48, b03: 24, b04: 48, b05: 12, b06: 36 };
+const ESTOQUE_INICIAL = { e01: 80, e02: 80, e03: 80, e04: 60, e05: 60, e06: 40, e07: 60, e08: 40, e09: 40, e10: 40, e11: 60, e12: 40, e13: 40, e14: 40, e15: 60, e16: 40, e17: 40, b01: 48, b02: 12, b03: 48, b04: 48, b05: 48, b06: 48, b07: 48, b08: 24, b09: 24, b10: 24, b11: 24, b12: 24 };
 
 let banco = null;
 const S = {
