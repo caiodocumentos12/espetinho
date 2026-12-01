@@ -388,3 +388,13 @@ html[data-modo="churrasqueira"] .menu button[data-act="trocarPapel"]{display:fle
 .papeis .btn.limpo{color:var(--side-ink)}
 .pin-visor{font-size:34px;letter-spacing:.3em;font-weight:700;min-height:48px;background:var(--surface2);border-radius:12px;padding:4px 0}
 .login .teclado{margin:0}
+
+/* cozinha (v2.1) */
+html[data-modo="garcom"] .so-coz,html[data-modo="churrasqueira"] .so-coz{display:none!important}
+html[data-modo="cozinha"] .adm{display:none!important}
+html[data-modo="cozinha"] .menu button:not([data-v="cozinha"]){display:none}
+html[data-modo="cozinha"] .menu button[data-act="trocarPapel"]{display:flex}
+html[data-modo="cozinha"] main{padding-bottom:24px}
+.ck-duo{display:flex;flex-direction:column;gap:4px}
+.prow{grid-template-columns:minmax(160px,2fr) minmax(110px,1fr) 112px 100px 132px 100px 84px 40px}
+.aviso.pronto-coz{background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px}
