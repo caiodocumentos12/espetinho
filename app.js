@@ -5,7 +5,7 @@
    ===================================================================== */
 import { abrirBanco, INC, DEL } from "./banco.js";
 
-const VERSAO = "2.3";
+const VERSAO = "2.4";
 const M = window.MESTRE || {};
 const PAGAMENTOS = ["Dinheiro", "Pix", "Débito", "Crédito"];
 const PONTOS = ["Mal passado", "Ao ponto", "Bem passado"];
@@ -510,16 +510,32 @@ function filaChurrasqueira() {
 }
 S.somLigado = lerLocal("me_som") !== "0";
 let somCtx = null, ultimaFila = null;
+// Sino bem alto: 3 badaladas de sino (vários harmônicos), com compressor para sair no volume máximo sem distorcer
 function bip() {
   try {
     somCtx = somCtx || new (window.AudioContext || window.webkitAudioContext)();
-    const t = somCtx.currentTime;
-    for (const [i, f] of [[0, 880], [0.18, 1175]]) {
-      const o = somCtx.createOscillator(), g = somCtx.createGain();
-      o.frequency.value = f; o.type = "sine"; g.gain.setValueAtTime(0.0001, t + i); g.gain.exponentialRampToValueAtTime(0.35, t + i + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + i + 0.16);
-      o.connect(g).connect(somCtx.destination); o.start(t + i); o.stop(t + i + 0.18);
-    }
-    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    if (somCtx.state === "suspended") somCtx.resume();
+    const ctx = somCtx, t0 = ctx.currentTime + 0.02;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.knee.value = 6; comp.ratio.value = 8; comp.attack.value = 0.002; comp.release.value = 0.25;
+    const mestre = ctx.createGain(); mestre.gain.value = 1.6;
+    comp.connect(mestre).connect(ctx.destination);
+    const PARCIAIS = [[1, 1, 1.6], [2.0, 0.6, 1.2], [2.76, 0.45, 0.9], [5.4, 0.25, 0.5], [8.93, 0.12, 0.3]]; // [multiplicador, volume, duração]
+    const badalada = (t, f) => {
+      for (const [m, v, d] of PARCIAIS) {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "sine"; o.frequency.value = f * m;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+        o.connect(g).connect(comp); o.start(t); o.stop(t + d + 0.05);
+      }
+      // batida metálica no início
+      const n = ctx.createBufferSource(), b = ctx.createBuffer(1, ctx.sampleRate * 0.03, ctx.sampleRate), dd = b.getChannelData(0);
+      for (let k = 0; k < dd.length; k++) dd[k] = (Math.random() * 2 - 1) * (1 - k / dd.length);
+      const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 3000;
+      const gn = ctx.createGain(); gn.gain.value = 0.5; n.buffer = b; n.connect(hp).connect(gn).connect(comp); n.start(t);
+    };
+    badalada(t0, 880); badalada(t0 + 0.45, 880); badalada(t0 + 0.9, 1046.5);
+    if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 600]);
   } catch (e) { }
 }
 function avisarSom(n) {
