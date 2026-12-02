@@ -5,7 +5,7 @@
    ===================================================================== */
 import { abrirBanco, INC, DEL } from "./banco.js";
 
-const VERSAO = "2.4";
+const VERSAO = "2.5";
 const M = window.MESTRE || {};
 const PAGAMENTOS = ["Dinheiro", "Pix", "Débito", "Crédito"];
 const PONTOS = ["Mal passado", "Ao ponto", "Bem passado"];
@@ -14,6 +14,12 @@ const brl = v => (v || 0).toLocaleString("pt-BR", { style: "currency", currency:
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const dataISO = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 const hoje = () => dataISO();
+// TURNOS: a noite vai até VIRADA horas da madrugada e conta no caixa do dia em que começou
+const VIRADA = 5;
+const diaCaixa = (t = Date.now()) => dataISO(new Date(t - VIRADA * 3600000));
+const inicioNoite = () => { const v = parseInt((S.loja && S.loja.config && S.loja.config.inicioNoite)); return v >= 6 && v <= 23 ? v : 17 };
+const turnoDe = r => { const h = new Date(r.fechadaEm).getHours(); return h >= inicioNoite() || h < VIRADA ? "noite" : "dia" };
+const TURNO_NOME = { todos: "Dia inteiro", dia: "Turno do dia", noite: "Turno da noite" };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const hora = t => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const dataBR = iso => iso ? iso.split("-").reverse().join("/") : "";
@@ -81,7 +87,7 @@ let banco = null;
 const S = {
   usuario: null, loja: null, lojaPronta: false, abertas: {}, estoque: {}, logo: null, fechadas: [], fechadasHoje: [], movs: [],
   papel: lerLocal("me_papel") || "", caixaLiberado: false,
-  view: "mesas", dia: hoje(), open: null, cat: "Todas", q: "", closing: null, confirmCancel: false,
+  view: "mesas", dia: diaCaixa(), turno: "todos", open: null, cat: "Todas", q: "", closing: null, confirmCancel: false,
   draft: null, aj: null, peso: null, estForm: null, ultimo: null, err: "", online: navigator.onLine, pendente: false,
   ponto: "", obs: "", editObs: null, obsEditVal: undefined,
   login: { modo: "entrar", email: "", senha: "", senha2: "", erro: "", ok: "", ocupado: false },
@@ -230,7 +236,7 @@ function fecharConta() {
   const reg = {
     tipo, n, itens: itensDe(c).map(i => ({ pid: i.pid, nome: i.nome, preco: i.preco, un: i.un || "un", qtd: i.qtd, ...(i.obs ? { obs: i.obs } : {}) })),
     subtotal, taxa, taxaPct: taxa ? pct : 0, pessoas: Math.max(1, parseInt(cl.pessoas) || 1), total, pagamento: cl.pag,
-    recebido, troco: Math.round(Math.max(0, recebido - total) * 100) / 100, abertaEm: c.abertaEm || Date.now(), fechadaEm: Date.now(), dia: hoje(), aparelho: S.usuario && S.usuario.email || "",
+    recebido, troco: Math.round(Math.max(0, recebido - total) * 100) / 100, abertaEm: c.abertaEm || Date.now(), fechadaEm: Date.now(), dia: diaCaixa(), aparelho: S.usuario && S.usuario.email || "",
   };
   const id = uid();
   gravar([{ op: "set", p: "fechadas/" + id, d: reg }, { op: "delete", p: "abertas/" + key }]);
@@ -268,11 +274,11 @@ function ouvirLoja() {
   });
   desligar.estoque = banco.ouvirDoc("dados/estoque", d => { S.estoque = d || {}; render() });
   desligar.logo = banco.ouvirDoc("dados/logo", d => { S.logo = d && d.img ? d.img : null; marca(); render() });
-  desligar.hoje = banco.ouvirColecao("fechadas", [["dia", "==", hoje()]], lista => { S.fechadasHoje = lista; if (S.dia === hoje()) S.fechadas = lista.slice().sort((a, b) => b.fechadaEm - a.fechadaEm); render() });
+  desligar.hoje = banco.ouvirColecao("fechadas", [["dia", "==", diaCaixa()]], lista => { S.fechadasHoje = lista; if (S.dia === diaCaixa()) S.fechadas = lista.slice().sort((a, b) => b.fechadaEm - a.fechadaEm); render() });
 }
 function ouvirDia() {
   if (desligar.fechadas) { desligar.fechadas(); desligar.fechadas = null }
-  if (S.dia === hoje()) { S.fechadas = S.fechadasHoje.slice().sort((a, b) => b.fechadaEm - a.fechadaEm); render(); return }
+  if (S.dia === diaCaixa()) { S.fechadas = S.fechadasHoje.slice().sort((a, b) => b.fechadaEm - a.fechadaEm); render(); return }
   desligar.fechadas = banco.ouvirColecao("fechadas", [["dia", "==", S.dia]], lista => { S.fechadas = lista.sort((a, b) => b.fechadaEm - a.fechadaEm); render() });
 }
 function criarLoja() {
@@ -360,22 +366,37 @@ function imprimir(reg) {
   <p class="c">Obrigado e volte sempre!<br><small>Não é documento fiscal</small></p>`;
   window.print();
 }
+function imprimirTurno(regs) {
+  const nome = cfg().nome || "Mestre Espetinho";
+  const tot = regs.reduce((s, x) => s + x.total, 0), taxas = regs.reduce((s, x) => s + (x.taxa || 0), 0);
+  const linhas = PAGAMENTOS.map(p => [p, regs.filter(x => x.pagamento === p).reduce((s, x) => s + x.total, 0)]).filter(x => x[1] > 0);
+  document.getElementById("cupom").innerHTML = `${S.logo ? `<img class="clogo" src="${S.logo}" alt="">` : ""}<h3>${esc(nome)}</h3>
+  <p><b>Fechamento · ${TURNO_NOME[S.turno]}</b><br>Caixa de ${dataBR(S.dia)} · impresso ${new Date().toLocaleString("pt-BR")}</p><hr>
+  <table>${linhas.map(([p, v]) => `<tr><td>${esc(p)}</td><td class="r">${brl(v)}</td></tr>`).join("")}
+  ${taxas > 0 ? `<tr><td>Taxa de serviço (já somada)</td><td class="r">${brl(taxas)}</td></tr>` : ""}
+  <tr><td>Atendimentos</td><td class="r">${regs.length}</td></tr></table><hr>
+  <table><tr><td><b>TOTAL</b></td><td class="r"><b>${brl(tot)}</b></td></tr></table>
+  <p class="c"><small>Não é documento fiscal</small></p>`;
+  window.print();
+}
 const csvCampo = s => '"' + String(s ?? "").replace(/"/g, '""') + '"';
 const brlCsv = v => (Math.round(v * 100) / 100).toFixed(2).replace(".", ",");
 const descreverItem = i => (i.un === "kg" ? Math.round(i.qtd * 1000) + "g " : i.qtd + "x ") + i.nome + (i.obs ? " (" + i.obs + ")" : "");
 function livroCaixa(registros, titulo) {
-  const L = [csvCampo(titulo), "", ["Data", "Hora", "Comanda", "Itens", "Forma de pagamento", "Taxa de serviço (R$)", "Valor (R$)"].map(csvCampo).join(";")];
-  const por = {}; let total = 0, taxas = 0;
+  const L = [csvCampo(titulo), "", ["Data", "Hora", "Turno", "Comanda", "Itens", "Forma de pagamento", "Taxa de serviço (R$)", "Valor (R$)"].map(csvCampo).join(";")];
+  const por = {}, porT = { dia: 0, noite: 0 }; let total = 0, taxas = 0;
   for (const r of registros.slice().sort((a, b) => a.fechadaEm - b.fechadaEm)) {
     const d = new Date(r.fechadaEm);
-    L.push([dataBR(dataISO(d)), d.toTimeString().slice(0, 5), nomeTipo(r.tipo) + " " + r.n, r.itens.map(descreverItem).join(", "), r.pagamento, brlCsv(r.taxa || 0), brlCsv(r.total)].map(csvCampo).join(";"));
-    por[r.pagamento] = (por[r.pagamento] || 0) + r.total; total += r.total; taxas += r.taxa || 0;
+    L.push([dataBR(dataISO(d)), d.toTimeString().slice(0, 5), turnoDe(r) === "noite" ? "Noite" : "Dia", nomeTipo(r.tipo) + " " + r.n, r.itens.map(descreverItem).join(", "), r.pagamento, brlCsv(r.taxa || 0), brlCsv(r.total)].map(csvCampo).join(";"));
+    por[r.pagamento] = (por[r.pagamento] || 0) + r.total; porT[turnoDe(r)] += r.total; total += r.total; taxas += r.taxa || 0;
   }
-  L.push("", ["", "", "", "", "RESUMO", "", ""].map(csvCampo).join(";"));
-  for (const [p, v] of Object.entries(por)) L.push(["", "", "", "", p, "", brlCsv(v)].map(csvCampo).join(";"));
-  L.push(["", "", "", "", "Taxa de serviço (já somada)", "", brlCsv(taxas)].map(csvCampo).join(";"));
-  L.push(["", "", "", "", "TOTAL", "", brlCsv(total)].map(csvCampo).join(";"));
-  L.push(["", "", "", "", "Atendimentos", "", String(registros.length)].map(csvCampo).join(";"));
+  const lin = (a, b) => L.push(["", "", "", "", "", a, "", b].map(csvCampo).join(";"));
+  L.push(""); lin("RESUMO", "");
+  for (const [p, v] of Object.entries(por)) lin(p, brlCsv(v));
+  if (porT.dia && porT.noite) { lin("Turno do dia", brlCsv(porT.dia)); lin("Turno da noite", brlCsv(porT.noite)) }
+  lin("Taxa de serviço (já somada)", brlCsv(taxas));
+  lin("TOTAL", brlCsv(total));
+  lin("Atendimentos", String(registros.length));
   return "﻿" + L.join("\r\n");
 }
 function baixar(nome, conteudo, tipo) {
@@ -590,27 +611,33 @@ function viewGrelha() {
 }
 
 function viewCaixa() {
-  const f = S.fechadas; const tot = f.reduce((s, x) => s + x.total, 0);
+  const todas = S.fechadas;
+  const somaT = t => todas.filter(x => turnoDe(x) === t).reduce((s, x) => s + x.total, 0);
+  const f = S.turno === "todos" ? todas : todas.filter(x => turnoDe(x) === S.turno); const tot = f.reduce((s, x) => s + x.total, 0);
+  const ehHoje = S.dia === diaCaixa();
   const taxas = f.reduce((s, x) => s + (x.taxa || 0), 0);
   const por = PAGAMENTOS.map(p => ({ p, v: f.filter(x => x.pagamento === p).reduce((s, x) => s + x.total, 0) }));
   const aberto = Object.values(S.abertas).reduce((s, c) => s + totalDe(c), 0);
   return `<div class="barra-ferr"><label class="campo">Dia <input type="date" id="dia" class="inp" value="${S.dia}" style="width:auto"></label>
-    <button class="btn" data-act="livroDia">Baixar livro caixa do dia</button><button class="btn" data-act="livroMes">Livro caixa do mês</button></div>
+    <button class="btn" data-act="livroDia">Baixar livro caixa ${S.turno === "todos" ? "do dia" : "do turno"}</button><button class="btn" data-act="livroMes">Livro caixa do mês</button><button class="btn" data-act="printTurno">Imprimir fechamento</button></div>
+  <div class="linha" style="margin-bottom:12px">${["todos", "dia", "noite"].map(t => `<button class="btn ${S.turno === t ? "ouro" : ""}" data-act="turno" data-t="${t}">${TURNO_NOME[t]}</button>`).join("")}</div>
+  <p style="color:var(--muted);margin:-4px 0 12px;font-size:13px">Dia: de ${VIRADA}h às ${inicioNoite()}h · Noite: das ${inicioNoite()}h até ${VIRADA}h da madrugada (conta no caixa do dia em que começou). O horário muda em Ajustes.</p>
   <div class="kpis">
-    <div class="kpi cartao dest"><small>Total recebido ${S.dia === hoje() ? "hoje" : "em " + dataBR(S.dia)}</small><b class="num">${brl(tot)}</b></div>
+    <div class="kpi cartao dest"><small>${S.turno === "todos" ? "Total recebido" : TURNO_NOME[S.turno]} ${ehHoje ? "hoje" : "em " + dataBR(S.dia)}</small><b class="num">${brl(tot)}</b></div>
     ${por.map(x => `<div class="kpi cartao"><small>${x.p}</small><b class="num">${brl(x.v)}</b><div class="barra"><i style="width:${tot ? Math.round(x.v / tot * 100) : 0}%"></i></div></div>`).join("")}
     <div class="kpi cartao"><small>Atendimentos</small><b class="num">${f.length}</b></div>
     <div class="kpi cartao"><small>Ticket médio</small><b class="num">${brl(f.length ? tot / f.length : 0)}</b></div>
     ${taxas > 0 ? `<div class="kpi cartao"><small>Taxa de serviço</small><b class="num">${brl(taxas)}</b></div>` : ""}
-    ${S.dia === hoje() ? `<div class="kpi cartao"><small>Ainda em aberto</small><b class="num">${brl(aberto)}</b></div>` : ""}
+    ${S.turno === "todos" ? `<div class="kpi cartao"><small>Turno do dia</small><b class="num">${brl(somaT("dia"))}</b></div><div class="kpi cartao"><small>Turno da noite</small><b class="num">${brl(somaT("noite"))}</b></div>` : ""}
+    ${ehHoje ? `<div class="kpi cartao"><small>Ainda em aberto</small><b class="num">${brl(aberto)}</b></div>` : ""}
   </div>
-  <div class="secao"><h2>Contas fechadas</h2><span>${f.length} no dia</span></div>
+  <div class="secao"><h2>Contas fechadas</h2><span>${f.length} ${S.turno === "todos" ? "no dia" : "no turno"}</span></div>
   ${f.length ? `<div class="cartao tabela"><table><thead><tr><th>Hora</th><th>Comanda</th><th>Itens</th><th>Pagamento</th><th class="r">Total</th><th></th></tr></thead><tbody>
-   ${f.map((x, i) => `<tr><td class="num">${hora(x.fechadaEm)}</td><td class="nowrap"><b>${nomeTipo(x.tipo)} ${x.n}</b></td>
+   ${f.map((x, i) => `<tr><td class="num">${hora(x.fechadaEm)}<br><small style="color:var(--muted)">${turnoDe(x) === "noite" ? "noite" : "dia"}</small></td><td class="nowrap"><b>${nomeTipo(x.tipo)} ${x.n}</b></td>
    <td class="it">${esc(x.itens.map(descreverItem).join(", "))}</td>
    <td class="nowrap">${esc(x.pagamento)}${x.troco > 0 ? `<br><small style="color:var(--muted)">troco ${brl(x.troco)}</small>` : ""}</td>
-   <td class="r num nowrap"><b>${brl(x.total)}</b>${x.taxa > 0 ? `<br><small style="color:var(--muted)">taxa ${brl(x.taxa)}</small>` : ""}</td><td class="r"><button class="btn peq" data-act="printF" data-i="${i}">Cupom</button></td></tr>`).join("")}
-   </tbody></table></div>` : `<div class="vazio">Nenhuma conta fechada neste dia.</div>`}`;
+   <td class="r num nowrap"><b>${brl(x.total)}</b>${x.taxa > 0 ? `<br><small style="color:var(--muted)">taxa ${brl(x.taxa)}</small>` : ""}</td><td class="r"><button class="btn peq" data-act="printF" data-i="${todas.indexOf(x)}">Cupom</button></td></tr>`).join("")}
+   </tbody></table></div>` : `<div class="vazio">Nenhuma conta fechada ${S.turno === "todos" ? "neste dia" : "neste turno"}.</div>`}`;
 }
 
 function viewEstoque() {
@@ -668,7 +695,7 @@ function viewCardapio() {
 
 function viewConfig() {
   const c = cfg(); const l = licenca(); const sup = M.suporte || {};
-  if (!S.aj) S.aj = { nome: c.nome || "", numMesas: c.numMesas, numFichas: c.numFichas, taxaServico: String(c.taxaServico || 0).replace(".", ",") };
+  if (!S.aj) S.aj = { nome: c.nome || "", numMesas: c.numMesas, numFichas: c.numFichas, taxaServico: String(c.taxaServico || 0).replace(".", ","), inicioNoite: String(inicioNoite()) };
   const a = S.aj;
   const licTxt = l.modo === "licenca" ? `Ativa até <b>${dataBR(l.validade)}</b>` : l.modo === "teste" ? `Período de teste até <b>${dataBR(l.validade)}</b> · ${l.dias} dia(s)` : `<b style="color:var(--perigo)">Vencida</b>${l.validade ? " em " + dataBR(l.validade) : ""}`;
   const codigo = (S.usuario && S.usuario.uid || "").slice(0, 8).toUpperCase();
@@ -692,6 +719,8 @@ function viewConfig() {
     <label class="campo">Comandas de balcão / viagem<input id="aj-fichas" data-aj="numFichas" type="number" min="0" max="500" value="${esc(a.numFichas)}"></label></div>
     <label class="campo">Taxa de serviço (%)<input id="aj-taxa" data-aj="taxaServico" inputmode="decimal" value="${esc(a.taxaServico)}" placeholder="0">
       <small>Use 0 para não cobrar. Com taxa, o caixa escolhe na hora de fechar se cobra (vem marcada nas mesas).</small></label>
+    <label class="campo">Turno da noite começa às (hora)<input id="aj-noite" data-aj="inicioNoite" type="number" min="6" max="23" value="${esc(a.inicioNoite)}">
+      <small>Ex.: 17 = contas fechadas a partir das 17h contam na noite. A noite vai até ${VIRADA}h da madrugada.</small></label>
     <button class="btn ouro" data-act="salvarAjustes">Salvar</button></section>
 
   <section class="cartao bloco"><h3>Licença</h3>
@@ -887,7 +916,10 @@ document.addEventListener("click", async e => {
     case "printUlt": if (S.ultimo) imprimir(S.ultimo); break;
     case "limparUlt": S.ultimo = null; render(); break;
     case "printF": imprimir(S.fechadas[+b.dataset.i]); break;
-    case "livroDia": baixar(`livro-caixa-${S.dia}.csv`, livroCaixa(S.fechadas, `${cfg().nome || "Espetinho"} - Livro caixa de ${dataBR(S.dia)}`), "text/csv;charset=utf-8"); break;
+    case "livroDia": { const regs = S.turno === "todos" ? S.fechadas : S.fechadas.filter(x => turnoDe(x) === S.turno); const suf = S.turno === "todos" ? "" : "-" + S.turno;
+      baixar(`livro-caixa-${S.dia}${suf}.csv`, livroCaixa(regs, `${cfg().nome || "Espetinho"} - Livro caixa de ${dataBR(S.dia)}${S.turno === "todos" ? "" : " - " + TURNO_NOME[S.turno]}`), "text/csv;charset=utf-8"); break }
+    case "turno": S.turno = b.dataset.t; render(); break;
+    case "printTurno": imprimirTurno(S.turno === "todos" ? S.fechadas : S.fechadas.filter(x => turnoDe(x) === S.turno)); break;
     case "livroMes": baixarLivroMes(); break;
     case "copiaDados": baixarCopia(); break;
     case "estAbrir": S.estForm = { pid: b.dataset.pid, tipo: b.dataset.t, v: "" }; render(); document.getElementById("estQtd")?.focus(); break;
@@ -937,6 +969,7 @@ function salvarAjustes() {
     nome: String(a.nome || "").slice(0, 80),
     numMesas: Math.min(200, Math.max(0, parseInt(a.numMesas) || 0)), numFichas: Math.min(500, Math.max(0, parseInt(a.numFichas) || 0)),
     taxaServico: Math.min(30, Math.max(0, num(a.taxaServico) || 0)),
+    inicioNoite: Math.min(23, Math.max(6, parseInt(a.inicioNoite) || 17)),
   } } }], "Ajustes salvos");
   S.aj = null; render();
 }
@@ -1010,10 +1043,10 @@ function relogio() {
   const d = new Date();
   document.getElementById("relogio").innerHTML = `<b>${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</b>${d.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" })}`;
 }
-let diaAtual = hoje();
+let diaAtual = diaCaixa();
 setInterval(() => {
   relogio();
-  if (hoje() !== diaAtual && S.usuario && S.lojaPronta) { diaAtual = hoje(); if (S.dia !== diaAtual) S.dia = diaAtual; ouvirLoja() } // virou o dia
+  if (diaCaixa() !== diaAtual && S.usuario && S.lojaPronta) { diaAtual = diaCaixa(); if (S.dia !== diaAtual) S.dia = diaAtual; ouvirLoja() } // virou o dia
   if (!document.activeElement || document.activeElement === document.body) render();
 }, 30000);
 
