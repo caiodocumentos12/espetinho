@@ -607,8 +607,9 @@ function grade(tipo) {
     const st = !c ? "" : c.status === "conta" ? "conta" : "occ";
     const preparo = its.reduce((s, i) => s + pendente(i), 0);
     h += `<button class="mesa ${st}" data-act="abrir" data-k="${tipo}-${n}" aria-label="${nomeTipo(tipo)} ${n}">
-      <span class="rot">${!c ? "Livre" : c.status === "conta" ? "Conta" : "Ocupada"}</span><span class="n num">${n}</span>
+      <span class="rot">${!c ? (c0 && c0.cliente ? "Aguardando" : "Livre") : c.status === "conta" ? "Conta" : "Ocupada"}</span><span class="n num">${n}</span>
       ${c ? `${c.cliente ? `<span class="cli">${esc(c.cliente)}</span>` : ""}<span class="val num">${brl(totalDe(c))}</span><span class="info num">${its.length} ${its.length === 1 ? "item" : "itens"} · ${minutos(c.abertaEm)}</span>` : ""}
+      ${!c && c0 && c0.cliente ? `<span class="cli">${esc(c0.cliente)}</span>` : ""}
       ${preparo ? `<span class="brasa-tag" title="Itens em preparo"><svg><use href="#i-panela"/></svg>${preparo}</span>` : ""}</button>`;
   }
   return h ? `<div class="grade">${h}</div>` : `<div class="vazio">Nenhuma ${tipo === "mesa" ? "mesa" : "comanda de balcão"} configurada. Ajuste a quantidade em Ajustes.</div>`;
@@ -1022,7 +1023,7 @@ function painel() {
       : `<p style="color:var(--muted);margin:0">Toque nos produtos para abrir a comanda.</p>`}`;
   }
   const cab = S.cliForm != null ? `<span class="cli-edit"><input id="cliNome" value="${esc(S.cliForm)}" maxlength="40" placeholder="Nome do cliente"><button class="btn peq ouro" data-act="cliSalvar">OK</button></span>`
-    : c ? `<button class="cli-btn" data-act="cliEditar">${c.cliente ? esc(c.cliente) : "+ nome do cliente"}</button>` : "";
+    : `<button class="cli-btn" data-act="cliEditar">${c0 && c0.cliente ? esc(c0.cliente) : "+ nome do cliente"}</button>`;
   return `<div class="veu" data-act="fechar"></div>
   <section class="painel" role="dialog" aria-label="${nomeTipo(tipo)} ${n}">
    <div class="p-topo"><h2>${nomeTipo(tipo)} ${n}</h2><span class="est ${st}">${st === "livre" ? "Livre" : st === "conta" ? "Pediu a conta" : "Aberta"}</span>
@@ -1212,7 +1213,10 @@ document.addEventListener("click", async e => {
 function salvarCliente() {
   const v = (document.getElementById("cliNome")?.value || "").replace(/\s+/g, " ").trim().slice(0, 40);
   S.cliForm = null;
-  if (S.abertas[S.open]) gravar([{ op: "set", p: "abertas/" + S.open, d: { cliente: v } }]);
+  const c = S.abertas[S.open];
+  if (c && itensDe(c).length) gravar([{ op: "set", p: "abertas/" + S.open, d: { cliente: v } }]);
+  else if (v) gravar([{ op: "set", p: "abertas/" + S.open, d: { ...baseComanda(S.open), cliente: v, status: "aberta", abertaEm: Date.now() } }]);
+  else if (c) gravar([{ op: "delete", p: "abertas/" + S.open }]);
   render();
 }
 async function carregarMovs() { try { S.movs = (await banco.lerColecao("movimentos", null)).sort((a, b) => b.t - a.t).slice(0, 200); render() } catch (e) { } }
