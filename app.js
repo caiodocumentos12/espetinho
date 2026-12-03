@@ -52,7 +52,19 @@ const SETORES = {
   bar: { nome: "Bar", view: "bar", icone: "i-copo", badge: "bBar", fazendo: "No bar", pronto: "Pronto no bar", vazio: "Nenhum drinque para preparar", amarelo: 6, vermelho: 12 },
 };
 const SETOR_DA_VIEW = Object.fromEntries(Object.entries(SETORES).map(([k, s]) => [s.view, k]));
-const pendente = i => i.s ? Math.max(0, i.qtd - (i.f || 0)) : 0;
+/* um item pode ir para dois setores (ex.: jantinha: cozinha monta o prato e churrasqueira assa o espeto) */
+const feitoNo = (i, s) => s === i.s ? (i.f || 0) : s === i.s2 ? (i.f2 || 0) : i.qtd;
+const pendNo = (i, s) => (i.s === s || i.s2 === s) ? Math.max(0, i.qtd - feitoNo(i, s)) : 0;
+const pendente = i => i.s ? Math.max(pendNo(i, i.s), i.s2 ? pendNo(i, i.s2) : 0) : 0;
+const DUPLO = "cozinha+churrasqueira";
+function setoresDoProd(p) {
+  if (!p) return [];
+  const st = String(p.setor || "");
+  if (st.includes("+")) return st.split("+").filter(k => SETORES[k]);
+  // jantinha sempre vai para a cozinha e para a churrasqueira (a não ser que esteja no Bar)
+  if (/jantinha/i.test((p.nome || "") + " " + (p.cat || "")) && st !== "bar") return ["cozinha", "churrasqueira"];
+  return SETORES[st] ? [st] : [];
+}
 
 /* Cardápio de exemplo do espetinho: troque pelo da casa em Cardápio */
 const CARDAPIO_INICIAL = [
@@ -99,7 +111,7 @@ function cfg() {
   return cfgMemo;
 }
 const prod = pid => (cfg().produtos || []).find(p => p.id === pid);
-const setoresEmUso = () => { const u = new Set((cfg().produtos || []).map(p => p.setor).filter(Boolean)); return Object.keys(SETORES).filter(k => u.has(k)) };
+const setoresEmUso = () => { const u = new Set((cfg().produtos || []).flatMap(setoresDoProd)); return Object.keys(SETORES).filter(k => u.has(k)) };
 /* itens lançados no sistema antigo (ch/feitos e kz/kf) continuam funcionando */
 function normItem(id, i) {
   if (i.s) return { id, ...i };
@@ -173,14 +185,14 @@ const baseComanda = key => { const [tipo, n] = key.split("-"); return { tipo, n:
 function addItem(key, p, extra = {}) {
   if (travadoLicenca()) return;
   const c = S.abertas[key]; const agora = Date.now();
-  const setor = p.setor || "";
+  const [setor = "", setor2 = ""] = setoresDoProd(p);
   const obs = String(extra.obs || "").slice(0, 60);
   const ops = [];
   const novaComanda = !c || !itensDe(c).length;
   const cab = { ...baseComanda(key), ...(novaComanda ? { abertaEm: agora, status: "aberta", abriu: S.nome || "" } : {}) };
   const ehPromo = extra.preco == null && happyAgora() && +p.promo > 0;
   const ehFunc = key.startsWith("func-");
-  const marca = it => { if (setor) Object.assign(it, { s: setor, f: 0, tf: agora, dev: APARELHO }); if (ehPromo && !ehFunc) it.hh = true; if (ehFunc) it.ref = precoVenda; return it };
+  const marca = it => { if (setor) Object.assign(it, { s: setor, f: 0, tf: agora, dev: APARELHO }); if (setor2) Object.assign(it, { s2: setor2, f2: 0, tf2: agora }); if (ehPromo && !ehFunc) it.hh = true; if (ehFunc) it.ref = precoVenda; return it };
   const precoVenda = extra.preco != null ? extra.preco : precoAgora(p);
   const preco = ehFunc ? 0 : precoVenda;
   if (p.unidade === "kg") {
@@ -192,7 +204,7 @@ function addItem(key, p, extra = {}) {
     const ex = itensDe(c).find(i => i.pid === p.id && i.un !== "kg" && (i.obs || "") === obs && i.preco === preco && (i.por || "") === (S.nome || ""));
     if (ex) {
       const d = { qtd: INC(1) };
-      if (ex.s) { d.dev = APARELHO; if ((ex.f || 0) >= ex.qtd) d.tf = agora }
+      if (ex.s) { d.dev = APARELHO; if ((ex.f || 0) >= ex.qtd) d.tf = agora; if (ex.s2 && (ex.f2 || 0) >= ex.qtd) d.tf2 = agora }
       ops.push({ op: "set", p: "abertas/" + key, d: { ...cab, itens: { [ex.id]: d } } });
     } else {
       const it = marca({ pid: p.id, nome: p.nome, preco, un: "un", qtd: 1, t: agora, obs, por: S.nome || "" });
@@ -208,7 +220,7 @@ function mudarQtd(key, id, delta) {
   const nova = it.qtd + delta;
   if (nova <= 0) return removerItem(key, id);
   const d = { qtd: INC(delta) };
-  if (it.s) { if (delta > 0) { d.dev = APARELHO; if ((it.f || 0) >= it.qtd) d.tf = Date.now() } if ((it.f || 0) > nova) d.f = nova }
+  if (it.s) { if (delta > 0) { d.dev = APARELHO; if ((it.f || 0) >= it.qtd) d.tf = Date.now(); if (it.s2 && (it.f2 || 0) >= it.qtd) d.tf2 = Date.now() } if ((it.f || 0) > nova) d.f = nova; if ((it.f2 || 0) > nova) d.f2 = nova }
   gravar([{ op: "set", p: "abertas/" + key, d: { ...baseComanda(key), itens: { [id]: d } } }, ...movEstoque(it.pid, -delta)]);
 }
 function removerItem(key, id) {
@@ -218,9 +230,18 @@ function removerItem(key, id) {
 }
 function marcarPronto(key, id, setor) {
   const c = S.abertas[key]; if (!c) return;
-  const lista = id ? [{ id, ...(c.itens || {})[id] }] : itensDe(c).filter(i => i.s === setor);
+  const lista = id ? [normItem(id, (c.itens || {})[id] || {})] : itensDe(c).filter(i => i.s === setor || i.s2 === setor);
   const itens = {};
-  for (const it of lista) if (it.s && pendente(it) > 0) itens[it.id] = { f: it.qtd, pe: Date.now() };
+  for (const it of lista) {
+    if (!it.s) continue;
+    const s = setor || it.s;
+    if (pendNo(it, s) <= 0) continue;
+    const d = s === it.s2 ? { f2: it.qtd } : { f: it.qtd };
+    // o garçom só é avisado quando o item fica pronto em todos os setores
+    const outro = s === it.s2 ? it.s : it.s2;
+    if (!outro || pendNo(it, outro) <= 0) d.pe = Date.now();
+    itens[it.id] = d;
+  }
   if (Object.keys(itens).length) gravar([{ op: "set", p: "abertas/" + key, d: { itens } }]);
 }
 
@@ -660,7 +681,7 @@ function saboresDe(p) {
     return m && m[1].trim() ? { nome: m[1].trim(), preco: +m[2].replace(",", ".") } : { nome: t, preco: precoAgora(p) };
   });
 }
-function obsAtual(p) { return [p && p.setor === "churrasqueira" ? S.ponto : "", S.obs.trim()].filter(Boolean).join(" · ") }
+function obsAtual(p) { return [setoresDoProd(p).includes("churrasqueira") ? S.ponto : "", S.obs.trim()].filter(Boolean).join(" · ") }
 function lancar(p) {
   if (p.unidade === "kg") { S.peso = { pid: p.id, g: "" }; render(); return }
   if (saboresDe(p).length) { S.sabor = p.id; render(); return }
@@ -859,9 +880,9 @@ function viewGrade(tipo) {
 function filaSetor(setor) {
   const grupos = [];
   for (const [key, c] of Object.entries(S.abertas)) {
-    const its = itensDe(c).filter(i => i.s === setor && pendente(i) > 0);
+    const its = itensDe(c).filter(i => pendNo(i, setor) > 0);
     if (!its.length) continue;
-    grupos.push({ key, c, its, desde: Math.min(...its.map(i => i.tf || i.t)), qtd: its.reduce((s, i) => s + (i.un === "kg" ? 1 : pendente(i)), 0) });
+    grupos.push({ key, c, its, desde: Math.min(...its.map(i => (setor === i.s2 ? i.tf2 : i.tf) || i.t)), qtd: its.reduce((s, i) => s + (i.un === "kg" ? 1 : pendNo(i, setor)), 0) });
   }
   return grupos.sort((a, b) => a.desde - b.desde);
 }
@@ -903,8 +924,8 @@ function viewSetor(setor) {
     <button class="btn peq" data-act="som">${S.somLigado ? "Som de aviso: ligado" : "Som de aviso: desligado"}</button></div>
   ${fila.length ? `<div class="grelha">${fila.map(g => { const nome = nomeCom(g.c.tipo, g.c.n); return `<section class="pedido-brasa cartao ${cor(g.desde)}">
     <header><h3>${esc(nome)}${g.c.cliente ? ` <small>${esc(g.c.cliente)}</small>` : ""}</h3><span class="num tempo">${minutos(g.desde)}</span></header>
-    <ul>${g.its.map(i => `<li><span class="q num">${i.un === "kg" ? gTxt(i.qtd) : pendente(i) + "×"}</span><span class="nm"><b>${esc(i.nome)}</b>${i.obs ? `<em>${esc(i.obs)}</em>` : ""}${i.por ? `<small>${esc(i.por)}</small>` : ""}</span>
-      <button class="btn peq" data-act="pronto" data-k="${g.key}" data-id="${i.id}">Pronto</button></li>`).join("")}</ul>
+    <ul>${g.its.map(i => `<li><span class="q num">${i.un === "kg" ? gTxt(i.qtd) : pendNo(i, setor) + "×"}</span><span class="nm"><b>${esc(i.nome)}</b>${i.obs ? `<em>${esc(i.obs)}</em>` : ""}${i.por ? `<small>${esc(i.por)}</small>` : ""}</span>
+      <button class="btn peq" data-act="pronto" data-k="${g.key}" data-id="${i.id}" data-s="${setor}">Pronto</button></li>`).join("")}</ul>
     ${g.its.length > 1 ? `<button class="btn ouro tudo" data-act="prontoTudo" data-k="${g.key}" data-s="${setor}" data-nome="${esc(nome)}">Tudo pronto</button>` : ""}
   </section>` }).join("")}</div>`
     : `<div class="vazio grande"><svg><use href="#${ST.icone}"/></svg><b>${ST.vazio}</b>Os pedidos aparecem aqui assim que o garçom lança. Ao tocar em Pronto, o celular do garçom vibra.</div>`}
@@ -1125,7 +1146,7 @@ function viewCardapio() {
      <select id="p-u-${p.id}" data-p="${i}" data-k="unidade" aria-label="Vende por"><option value="un" ${p.unidade !== "kg" ? "selected" : ""}>Unidade</option><option value="kg" ${p.unidade === "kg" ? "selected" : ""}>Quilo</option></select>
      <input id="p-v-${p.id}" data-p="${i}" data-k="preco" value="${esc(moedaTxt(p.preco))}" inputmode="decimal" placeholder="0,00" aria-label="Preço">
      <input id="p-h-${p.id}" data-p="${i}" data-k="promo" value="${esc(p.promo ? moedaTxt(p.promo) : "")}" inputmode="decimal" placeholder="—" aria-label="Preço no happy hour">
-     <select id="p-x-${p.id}" data-p="${i}" data-k="setor" aria-label="Preparo">${opSetor(p, "", "Nenhum")}${opSetor(p, "cozinha", "Cozinha")}${opSetor(p, "bar", "Bar")}${opSetor(p, "churrasqueira", "Churrasqueira")}</select>
+     <select id="p-x-${p.id}" data-p="${i}" data-k="setor" aria-label="Preparo">${opSetor(p, "", "Nenhum")}${opSetor(p, "cozinha", "Cozinha")}${opSetor(p, "bar", "Bar")}${opSetor(p, "churrasqueira", "Churrasqueira")}${opSetor(p, DUPLO, "Cozinha e Churrasqueira")}</select>
      <label class="ck"><input type="checkbox" id="p-e-${p.id}" data-p="${i}" data-k="controla" ${p.controla ? "checked" : ""}>Controlar</label>
      <input id="p-m-${p.id}" data-p="${i}" data-k="minimo" value="${esc(String(p.minimo ?? 0).replace(".", ","))}" inputmode="decimal" aria-label="Estoque mínimo" ${p.controla ? "" : "disabled"}>
      <button class="x" data-act="rmProd" data-i="${i}" aria-label="Remover ${esc(p.nome)}">×</button></div>`).join("") || `<div class="vazio" style="margin:12px">Nenhum produto ainda.</div>`}
@@ -1287,7 +1308,7 @@ function painel() {
    <div class="p-topo"><h2>${esc(nomeCom(tipo, n))}</h2><span class="est ${st}">${st === "livre" ? "Livre" : st === "conta" ? "Pediu a conta" : "Aberta"}</span>
     ${c ? `<span style="color:var(--muted);font-size:13px" class="num">desde ${hora(c.abertaEm)}</span>` : ""}${cab}<button class="fechar" data-act="fechar" aria-label="Fechar">×</button></div>
    <div class="p-corpo">
-    ${pesoP ? `<div class="peso-resumo"><span>${its.length} ${its.length === 1 ? "item" : "itens"} na comanda</span><span>Total atual <b class="num">${brl(tot)}</b></span></div>` : `<div><p class="rotulo">Pedido</p>${its.length ? `<div class="itens">${its.map(i => `<div class="item"><div class="nm"><b>${esc(i.nome)}</b>${i.s ? (pendente(i) > 0 ? `<span class="st-brasa">${SETORES[i.s].fazendo}${i.qtd > 1 && i.f ? " " + pendente(i) : ""}</span>` : `<span class="st-pronto">${SETORES[i.s].pronto}</span>`) : ""}${i.hh ? `<span class="st-happy">Happy hour</span>` : ""}
+    ${pesoP ? `<div class="peso-resumo"><span>${its.length} ${its.length === 1 ? "item" : "itens"} na comanda</span><span>Total atual <b class="num">${brl(tot)}</b></span></div>` : `<div><p class="rotulo">Pedido</p>${its.length ? `<div class="itens">${its.map(i => `<div class="item"><div class="nm"><b>${esc(i.nome)}</b>${[i.s, i.s2].filter(k => SETORES[k]).map(k => pendNo(i, k) > 0 ? `<span class="st-brasa">${SETORES[k].fazendo}${i.qtd > 1 && feitoNo(i, k) ? " " + pendNo(i, k) : ""}</span>` : `<span class="st-pronto">${SETORES[k].pronto}</span>`).join("")}${i.hh ? `<span class="st-happy">Happy hour</span>` : ""}
       ${S.editObs === i.id ? `<span class="obs-edit"><input id="obsEdit" value="${esc(S.obsEditVal ?? i.obs ?? "")}" maxlength="60" placeholder="Ex.: sem gelo, bem passado"><button class="btn peq ouro" data-act="obsSalvar" data-id="${i.id}">OK</button></span>`
         : i.obs ? `<button class="obs" data-act="obsEditar" data-id="${i.id}">${esc(i.obs)}</button>` : i.s ? `<button class="obs vazia" data-act="obsEditar" data-id="${i.id}">+ observação</button>` : ""}
       <small class="num">${i.un === "kg" ? brl(i.preco) + "/kg" : brl(i.preco) + " cada"} · ${hora(i.t)}${i.por ? " · " + esc(i.por) : ""}</small></div>
@@ -1299,7 +1320,7 @@ function painel() {
        <input id="obsNova" value="${esc(S.obs)}" maxlength="40" placeholder="Obs. (ex.: sem vinagrete, sem gelo)" autocomplete="off"></div>
      <input class="busca" id="busca" type="search" placeholder="Buscar produto…" value="${esc(S.q)}" autocomplete="off">
      <div class="abas">${cats.map(ct => `<button data-act="cat" data-c="${esc(ct)}" aria-pressed="${S.cat === ct}">${esc(ct)}</button>`).join("")}</div>
-     <div class="prods">${lista.map(p => { const pr = precoAgora(p), promo = hh && +p.promo > 0; const sem = p.controla && (S.estoque[p.id] || 0) <= 0; return `<button class="prod${p.setor ? " s-" + p.setor : ""}${promo ? " promo" : ""}${sem ? " sem" : ""}" data-act="add" data-pid="${esc(p.id)}">${p.unidade === "kg" ? `<svg class="kg"><use href="#i-balanca"/></svg>` : p.setor ? `<svg class="kg"><use href="#${SETORES[p.setor].icone}"/></svg>` : ""}<b>${esc(p.nome)}</b><span class="num">${saboresDe(p).length ? "a partir de " + brl(Math.min(...saboresDe(p).map(x => x.preco))) : (promo ? `<s>${brl(+p.preco)}</s> ` : "") + brl(pr) + (p.unidade === "kg" ? "/kg" : "")}</span>${sem ? `<small>sem estoque</small>` : ""}</button>` }).join("") || `<div class="vazio" style="grid-column:1/-1">${prods.length ? "Nenhum produto encontrado." : "Cadastre os produtos no Cardápio."}</div>`}</div></div>`}
+     <div class="prods">${lista.map(p => { const pr = precoAgora(p), promo = hh && +p.promo > 0; const sem = p.controla && (S.estoque[p.id] || 0) <= 0; return `<button class="prod${setoresDoProd(p)[0] ? " s-" + setoresDoProd(p)[0] : ""}${promo ? " promo" : ""}${sem ? " sem" : ""}" data-act="add" data-pid="${esc(p.id)}">${p.unidade === "kg" ? `<svg class="kg"><use href="#i-balanca"/></svg>` : setoresDoProd(p)[0] ? `<svg class="kg"><use href="#${SETORES[setoresDoProd(p).at(-1)].icone}"/></svg>` : ""}<b>${esc(p.nome)}</b><span class="num">${saboresDe(p).length ? "a partir de " + brl(Math.min(...saboresDe(p).map(x => x.preco))) : (promo ? `<s>${brl(+p.preco)}</s> ` : "") + brl(pr) + (p.unidade === "kg" ? "/kg" : "")}</span>${sem ? `<small>sem estoque</small>` : ""}</button>` }).join("") || `<div class="vazio" style="grid-column:1/-1">${prods.length ? "Nenhum produto encontrado." : "Cadastre os produtos no Cardápio."}</div>`}</div></div>`}
    </div>
    ${pesoP ? "" : `<div class="p-pe">${pe}</div>`}</section>`;
 }
@@ -1437,7 +1458,7 @@ document.addEventListener("click", async e => {
     case "obsEditar": S.editObs = b.dataset.id; S.obsEditVal = undefined; render(); { const el = document.getElementById("obsEdit"); if (el) { el.focus(); el.select() } } break;
     case "obsSalvar": { const v = (document.getElementById("obsEdit")?.value || "").replace(/\s+/g, " ").trim().slice(0, 60); const id = b.dataset.id; S.editObs = null; S.obsEditVal = undefined;
       gravar([{ op: "set", p: "abertas/" + S.open, d: { itens: { [id]: { obs: v } } } }]); render(); break }
-    case "pronto": marcarPronto(b.dataset.k, b.dataset.id); break;
+    case "pronto": marcarPronto(b.dataset.k, b.dataset.id, b.dataset.s); break;
     case "prontoTudo": marcarPronto(b.dataset.k, null, b.dataset.s); toast(b.dataset.nome + ": tudo pronto"); break;
     case "okAviso": S.avisos.splice(+b.dataset.n, 1); render(); break;
     case "som": S.somLigado = !S.somLigado; guardar("me_som", S.somLigado ? "1" : "0"); if (S.somLigado) bip(); render(); break;
@@ -1541,7 +1562,7 @@ function salvarCardapio() {
   const produtos = S.draft.filter(p => p && String(p.nome || "").trim()).map(p => ({
     id: String(p.id || uid()), nome: String(p.nome).trim().slice(0, 80), preco: Math.max(0, num(p.preco) || 0), promo: Math.max(0, num(p.promo) || 0),
     unidade: p.unidade === "kg" ? "kg" : "un", cat: String(p.cat || "Outros").trim().slice(0, 40) || "Outros",
-    controla: !!p.controla, setor: SETORES[p.setor] ? p.setor : "", sabores: String(p.sabores || "").trim().slice(0, 500), minimo: Math.max(0, num(p.minimo) || 0),
+    controla: !!p.controla, setor: SETORES[p.setor] || p.setor === DUPLO ? p.setor : "", sabores: String(p.sabores || "").trim().slice(0, 500), minimo: Math.max(0, num(p.minimo) || 0),
   }));
   gravar([{ op: "set", p: "", d: { config: { produtos } } }], "Cardápio salvo"); S.draft = null; render();
 }
