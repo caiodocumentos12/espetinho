@@ -32,7 +32,9 @@ const qtdTxt = (q, un) => un === "kg" ? kgTxt(q) : (Math.round(q * 100) / 100).t
 const arred = (v, c = 3) => Math.round(v * 10 ** c) / 10 ** c;
 const cent = v => Math.round(v * 100) / 100;
 const totalItem = i => cent(i.preco * i.qtd);
-const nomeTipo = t => t === "mesa" ? "Mesa" : "Balcão";
+const nomeFunc = n => ((((S.loja && S.loja.config) || {}).funcionarios || []).find(f => f.n === +n) || {}).nome || "";
+const nomeCom = (tipo, n) => tipo === "func" ? "Funcionário " + (nomeFunc(n) || n) : nomeTipo(tipo) + " " + n;
+const nomeTipo = t => t === "func" ? "Funcionário" : t === "mesa" ? "Mesa" : "Balcão";
 const num = v => parseFloat(String(v ?? "").replace(/\./g, (m, i, s) => s.includes(",") ? "" : ".").replace(",", "."));
 const moedaTxt = v => typeof v === "number" ? v.toFixed(2).replace(".", ",") : String(v ?? "");
 const guardar = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) { } };
@@ -74,10 +76,10 @@ const S = {
   draft: null, aj: null, peso: null, estForm: null, ultimo: null, err: "", pendente: false, conectado: true,
   ponto: "", obs: "", editObs: null, obsEditVal: undefined, sabor: null, cliForm: null,
   caixaForm: null, rel: { de: hoje(), ate: hoje(), dados: null, carregando: false },
-  pin: { v: "", v2: "", etapa: 1, erro: "" }, avisos: [],
+  pin: { v: "", v2: "", etapa: 1, erro: "" }, avisos: [], consumosHoje: [], funcForm: "",
   login: { modo: "entrar", email: "", senha: "", senha2: "", erro: "", ok: "", ocupado: false },
 };
-const desligar = { loja: null, abertas: null, estoque: null, logo: null, turno: null, hoje: null, fechadas: null, cxmov: null };
+const desligar = { loja: null, abertas: null, estoque: null, logo: null, turno: null, hoje: null, fechadas: null, cxmov: null, consumo: null };
 
 const ehCaixa = () => S.papel === "caixa" && S.caixaLiberado;
 const setorDoAparelho = () => SETORES[S.papel] ? S.papel : "";
@@ -177,8 +179,10 @@ function addItem(key, p, extra = {}) {
   const novaComanda = !c || !itensDe(c).length;
   const cab = { ...baseComanda(key), ...(novaComanda ? { abertaEm: agora, status: "aberta", abriu: S.nome || "" } : {}) };
   const ehPromo = extra.preco == null && happyAgora() && +p.promo > 0;
-  const marca = it => { if (setor) Object.assign(it, { s: setor, f: 0, tf: agora, dev: APARELHO }); if (ehPromo) it.hh = true; return it };
-  const preco = extra.preco != null ? extra.preco : precoAgora(p);
+  const ehFunc = key.startsWith("func-");
+  const marca = it => { if (setor) Object.assign(it, { s: setor, f: 0, tf: agora, dev: APARELHO }); if (ehPromo && !ehFunc) it.hh = true; if (ehFunc) it.ref = precoVenda; return it };
+  const precoVenda = extra.preco != null ? extra.preco : precoAgora(p);
+  const preco = ehFunc ? 0 : precoVenda;
   if (p.unidade === "kg") {
     const kg = arred((+extra.gramas || 0) / 1000);
     if (!(kg > 0 && kg <= 50)) { toast("Peso inválido"); return }
@@ -226,7 +230,7 @@ function verificarProntos() {
   for (const c of Object.values(S.abertas)) for (const i of itensDe(c)) {
     if (!i.s || !i.pe || pendente(i) > 0) continue;
     const k = c.id + ":" + i.id + ":" + i.pe; atual.add(k);
-    if (prontosVistos && !prontosVistos.has(k) && (!i.dev || i.dev === APARELHO)) novos.push({ k, onde: nomeTipo(c.tipo) + " " + c.n + (c.cliente ? " · " + c.cliente : ""), txt: i.qtd + "× " + i.nome, setor: (SETORES[i.s] || {}).pronto || "Pronto" });
+    if (prontosVistos && !prontosVistos.has(k) && (!i.dev || i.dev === APARELHO)) novos.push({ k, onde: nomeCom(c.tipo, c.n) + (c.cliente ? " · " + c.cliente : ""), txt: i.qtd + "× " + i.nome, setor: (SETORES[i.s] || {}).pronto || "Pronto" });
   }
   prontosVistos = atual;
   if (!novos.length || setorDoAparelho()) return;
@@ -285,6 +289,53 @@ function fecharConta() {
   S.ultimo = { id, ...reg };
   toast(nomeTipo(tipo) + " " + n + " fechada · " + brl(k.total)); render();
 }
+/* consumo dos funcionários: baixa o estoque, mas não entra no caixa */
+function registrarConsumo(key) {
+  const c = S.abertas[key]; if (!c || !itensDe(c).length) return;
+  const n = baseComanda(key).n;
+  const itens = itensDe(c).map(i => ({ pid: i.pid, nome: i.nome, un: i.un || "un", qtd: i.qtd, ref: i.ref || 0, t: i.t, ...(i.obs ? { obs: i.obs } : {}), ...(i.por ? { por: i.por } : {}) }));
+  const ref = cent(itens.reduce((s, i) => s + i.ref * i.qtd, 0));
+  gravar([{ op: "set", p: "consumos/" + uid(), d: { n, func: nomeFunc(n) || ("Funcionário " + n), itens, ref, dia: hoje(), t: Date.now(), abertaEm: c.abertaEm || Date.now(), por: S.nome || "" } }, { op: "delete", p: "abertas/" + key }],
+    "Consumo de " + (nomeFunc(n) || "funcionário") + " registrado");
+  fecharPainel();
+}
+function addFuncionario() {
+  const nome = (document.getElementById("funcNome")?.value || "").replace(/\s+/g, " ").trim().slice(0, 30);
+  if (!nome) { toast("Digite o nome do funcionário."); return }
+  const lista = (cfg().funcionarios || []).slice();
+  if (lista.some(f => f.nome.toLowerCase() === nome.toLowerCase())) { toast("Esse funcionário já está na lista."); return }
+  lista.push({ n: Math.max(0, ...lista.map(f => f.n)) + 1, nome });
+  gravar([{ op: "set", p: "", d: { config: { funcionarios: lista } } }], nome + " adicionado");
+  S.funcForm = ""; render();
+}
+function rmFuncionario(n) {
+  const c = S.abertas["func-" + n];
+  if (c && itensDe(c).length) { toast("Registre ou cancele o consumo aberto antes de tirar da lista."); return }
+  if (!confirm("Tirar " + nomeFunc(n) + " da lista? O consumo já registrado continua nos relatórios.")) return;
+  gravar([{ op: "set", p: "", d: { config: { funcionarios: (cfg().funcionarios || []).filter(f => f.n !== n) } } }]);
+}
+function viewFunc() {
+  const lista = cfg().funcionarios || [];
+  const cards = lista.map(f => {
+    const c = S.abertas["func-" + f.n]; const its = itensDe(c);
+    const preparo = its.reduce((s, i) => s + pendente(i), 0);
+    return `<div class="func-card"><button class="mesa ${its.length ? "occ" : ""}" data-act="abrir" data-k="func-${f.n}" aria-label="Funcionário ${esc(f.nome)}">
+      <span class="rot">${its.length ? "Consumindo" : "Funcionário"}</span><span class="n func-nome">${esc(f.nome)}</span>
+      ${its.length ? `<span class="info num">${its.length} ${its.length === 1 ? "item" : "itens"} · ${minutos(c.abertaEm)}</span>` : ""}
+      ${preparo ? `<span class="brasa-tag" title="Itens em preparo"><svg><use href="#i-panela"/></svg>${preparo}</span>` : ""}</button>
+      ${ehCaixa() ? `<button class="x func-x" data-act="rmFunc" data-n="${f.n}" aria-label="Tirar ${esc(f.nome)} da lista">×</button>` : ""}</div>`;
+  }).join("");
+  const hojeL = S.consumosHoje.slice().sort((a, b) => b.t - a.t);
+  const totRef = cent(hojeL.reduce((s, x) => s + (x.ref || 0), 0));
+  return `<p style="color:var(--muted);margin:0 0 14px;max-width:75ch">Consumo dos funcionários: vai para a churrasqueira e a cozinha e <b>baixa o estoque</b>, mas <b>não tem valor e não entra no caixa</b>. Toque no funcionário, lance o que ele vai consumir e, no fim, toque em <b>Registrar consumo</b>.</p>
+  ${lista.length ? `<div class="grade">${cards}</div>` : `<div class="vazio">Nenhum funcionário cadastrado${ehCaixa() ? ". Adicione abaixo." : ". Peça para o caixa cadastrar."}</div>`}
+  ${ehCaixa() ? `<div class="linha" style="max-width:520px;margin-top:14px"><input id="funcNome" class="inp" value="${esc(S.funcForm || "")}" maxlength="30" placeholder="Nome do funcionário" autocomplete="off"><button class="btn ouro" data-act="addFunc">+ Adicionar</button></div>` : ""}
+  <div class="secao"><h2>Consumo registrado hoje</h2><span>${hojeL.length ? "valor de referência " + brl(totRef) + " · não entra no caixa" : ""}</span></div>
+  ${hojeL.length ? `<div class="cartao tabela"><table><thead><tr><th>Hora</th><th>Funcionário</th><th>Itens</th><th class="r">Valor de referência</th></tr></thead><tbody>
+    ${hojeL.map(x => `<tr><td class="num">${hora(x.t)}</td><td><b>${esc(x.func)}</b></td><td class="it">${esc(x.itens.map(descreverItem).join(", "))}</td><td class="r num">${brl(x.ref || 0)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="vazio">Nenhum consumo registrado hoje.</div>`}`;
+}
+
 function cancelarComanda(key) {
   const c = S.abertas[key]; if (!c) return;
   gravar([{ op: "delete", p: "abertas/" + key }, ...itensDe(c).flatMap(i => movEstoque(i.pid, i.qtd))], "Comanda cancelada");
@@ -345,7 +396,7 @@ async function fecharTurno() {
   const f = S.caixaForm, t = S.turno; if (!f || !f.res || !t) return;
   const contado = num(f.v);
   if (!(contado >= 0)) { toast("Digite quanto tem de dinheiro na gaveta."); return }
-  if (Object.values(S.abertas).some(c => itensDe(c).length) && !confirm("Ainda tem mesas ou comandas abertas. Elas continuam abertas para o próximo caixa. Fechar o caixa mesmo assim?")) return;
+  if (Object.values(S.abertas).some(c => c.tipo !== "func" && itensDe(c).length) && !confirm("Ainda tem mesas ou comandas abertas. Elas continuam abertas para o próximo caixa. Fechar o caixa mesmo assim?")) return;
   const reg = { dia: diaDe(t.abertoEm), abertoEm: t.abertoEm, fechadoEm: Date.now(), fundo: t.fundo || 0, abriu: t.por || "", fechou: S.nome || "",
     vendas: f.res.por, total: f.res.total, atendimentos: f.res.n, taxa: f.res.taxa, couvert: f.res.couvert, desconto: f.res.desconto,
     sangria: f.sangria, reforco: f.reforco, esperado: f.esperado, contado: cent(contado), diferenca: cent(contado - f.esperado) };
@@ -383,6 +434,7 @@ function ouvirLoja() {
   desligar.logo = banco.ouvirDoc("dados/logo", d => { S.logo = d && d.img ? d.img : null; marca(); render() });
   desligar.turno = banco.ouvirDoc("dados/turno", d => { S.turno = d; render() });
   desligar.hoje = banco.ouvirColecao("fechadas", [["dia", "==", hoje()]], lista => { S.fechadasHoje = lista; if (S.dia === hoje()) S.fechadas = lista.slice().sort((a, b) => b.fechadaEm - a.fechadaEm); render() });
+  desligar.consumo = banco.ouvirColecao("consumos", [["dia", "==", hoje()]], lista => { S.consumosHoje = lista; render() });
   desligar.cxmov = banco.ouvirColecao("caixamov", [["dia", ">=", somaDias(hoje(), -1)]], lista => { S.caixamovHoje = lista.sort((a, b) => b.t - a.t); render() });
 }
 function estadoConexao(meta) { if (meta) S.pendente = !!meta.pendente }
@@ -597,7 +649,7 @@ function liberarCaixa() { S.caixaLiberado = true; S.pin = { v: "", v2: "", etapa
 function bloquearCaixa() { S.caixaLiberado = false; guardar("me_caixa_ate", null); S.open = null; render() }
 
 /* ---------- telas: trabalho ---------- */
-const TITULOS = { mesas: "Salão", fichas: "Balcão", grelha: "Churrasqueira", cozinha: "Cozinha", bar: "Bar", caixa: "Caixa", relatorios: "Relatórios", estoque: "Estoque", cardapio: "Cardápio", config: "Ajustes" };
+const TITULOS = { mesas: "Salão", fichas: "Balcão", grelha: "Churrasqueira", cozinha: "Cozinha", bar: "Bar", caixa: "Caixa", relatorios: "Relatórios", func: "Funcionários", estoque: "Estoque", cardapio: "Cardápio", config: "Ajustes" };
 
 function grade(tipo) {
   const qtd = tipo === "mesa" ? cfg().numMesas : cfg().numFichas;
@@ -672,7 +724,7 @@ function viewSetor(setor) {
   const cor = t => { const m = (Date.now() - t) / 60000; return m >= ST.vermelho ? "atrasado" : m >= ST.amarelo ? "demorando" : "" };
   return `<div class="resumo"><span class="chip"><b class="num">${total}</b> no preparo</span><span class="chip"><b class="num">${fila.length}</b> ${fila.length === 1 ? "pedido" : "pedidos"}</span>
     <button class="btn peq" data-act="som">${S.somLigado ? "Som de aviso: ligado" : "Som de aviso: desligado"}</button></div>
-  ${fila.length ? `<div class="grelha">${fila.map(g => { const nome = nomeTipo(g.c.tipo) + " " + g.c.n; return `<section class="pedido-brasa cartao ${cor(g.desde)}">
+  ${fila.length ? `<div class="grelha">${fila.map(g => { const nome = nomeCom(g.c.tipo, g.c.n); return `<section class="pedido-brasa cartao ${cor(g.desde)}">
     <header><h3>${esc(nome)}${g.c.cliente ? ` <small>${esc(g.c.cliente)}</small>` : ""}</h3><span class="num tempo">${minutos(g.desde)}</span></header>
     <ul>${g.its.map(i => `<li><span class="q num">${i.un === "kg" ? gTxt(i.qtd) : pendente(i) + "×"}</span><span class="nm"><b>${esc(i.nome)}</b>${i.obs ? `<em>${esc(i.obs)}</em>` : ""}${i.por ? `<small>${esc(i.por)}</small>` : ""}</span>
       <button class="btn peq" data-act="pronto" data-k="${g.key}" data-id="${i.id}">Pronto</button></li>`).join("")}</ul>
@@ -772,6 +824,15 @@ async function carregarRelatorio() {
       const sub = (r.itens || []).reduce((s, i) => s + totalItem(i), 0) || 1;
       for (const i of r.itens || []) { const g = i.por || r.abriu || "Sem nome"; garcons[g].servico = cent((garcons[g].servico || 0) + r.taxa * totalItem(i) / sub) }
     }
+    let consumos = [];
+    try { consumos = await banco.lerColecao("consumos", [["dia", ">=", R.de], ["dia", "<=", R.ate]]) } catch (e) { }
+    const porFunc = {}, porItemF = {};
+    for (const x of consumos) {
+      const f = porFunc[x.func] || (porFunc[x.func] = { nome: x.func, vezes: 0, itens: 0, ref: 0 });
+      f.vezes++; f.ref = cent(f.ref + (x.ref || 0));
+      for (const i of x.itens || []) { f.itens += i.un === "kg" ? 1 : i.qtd; const it = porItemF[i.nome] || (porItemF[i.nome] = { nome: i.nome, qtd: 0, un: i.un, ref: 0 }); it.qtd = arred(it.qtd + i.qtd); it.ref = cent(it.ref + (i.ref || 0) * i.qtd) }
+    }
+    R.consumo = { n: consumos.length, ref: cent(consumos.reduce((s, x) => s + (x.ref || 0), 0)), func: Object.values(porFunc).sort((a, b) => b.ref - a.ref), itens: Object.values(porItemF).sort((a, b) => b.ref - a.ref) };
     R.dados = { regs, res: resumoVendas(regs), prods: Object.values(prods).sort((a, b) => b.valor - a.valor), garcons: Object.values(garcons).sort((a, b) => b.valor - a.valor), horas, dias, cats: Object.entries(cats).sort((a, b) => b[1] - a[1]) };
   } catch (e) { R.dados = null; toast("Precisa de internet para juntar as vendas.") }
   R.carregando = false; render();
@@ -812,6 +873,13 @@ function viewRelatorios() {
         ${listaDias.length > 1 ? `<h3 style="margin-top:18px">Por dia</h3><div class="barras">${listaDias.map(([d, v]) => `<div class="bar-l larga"><span class="num">${dataBR(d).slice(0, 5)} ${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(d + "T12:00").getDay()]}</span><i style="width:${Math.round(v / maxD * 100)}%"></i><b class="num">${brl(v)}</b></div>`).join("")}</div>` : ""}</section>
     </div>`;
   }
+  const K = S.rel.consumo;
+  if (!R.carregando && D && K && K.n) corpo += `<section class="cartao bloco" style="margin-top:14px"><h3>Consumo dos funcionários <small style="font-weight:500;color:var(--muted)">· não entra no caixa</small></h3>
+    <p class="mini">${K.n} registro(s) · valor de referência pelo preço do cardápio: <b>${brl(K.ref)}</b></p>
+    <div class="rel-grade" style="margin-top:6px"><div class="tabela"><table><thead><tr><th>Funcionário</th><th class="r">Vezes</th><th class="r">Itens</th><th class="r">Referência</th></tr></thead><tbody>
+      ${K.func.map(f => `<tr><td>${esc(f.nome)}</td><td class="r num">${f.vezes}</td><td class="r num">${Math.round(f.itens)}</td><td class="r num">${brl(f.ref)}</td></tr>`).join("")}</tbody></table></div>
+    <div class="tabela"><table><thead><tr><th>Item</th><th class="r">Qtd.</th><th class="r">Referência</th></tr></thead><tbody>
+      ${K.itens.slice(0, 20).map(i => `<tr><td>${esc(i.nome)}</td><td class="r num">${i.un === "kg" ? kgTxt(i.qtd) : i.qtd.toLocaleString("pt-BR")}</td><td class="r num">${brl(i.ref)}</td></tr>`).join("")}</tbody></table></div></div></section>`;
   return `<div class="barra-ferr rel-filtro">${atalho("Hoje", h, h)}${atalho("Ontem", somaDias(h, -1), somaDias(h, -1))}${atalho("7 dias", somaDias(h, -6), h)}${atalho("Este mês", mes, h)}${atalho("Mês passado", mesAnt, fimMesAnt)}
     <label class="campo">De <input type="date" id="relDe" class="inp" value="${R.de}"></label><label class="campo">Até <input type="date" id="relAte" class="inp" value="${R.ate}"></label>
     ${D && D.regs.length ? `<button class="btn" data-act="relPlanilha">Baixar planilha</button>` : ""}</div>${corpo}`;
@@ -1014,6 +1082,11 @@ function painel() {
   } else if (S.confirmCancel) {
     pe = `<div class="aviso perigo" style="margin:0"><span>Cancelar ${tipo === "mesa" ? "a mesa" : "a comanda"} ${n}? Os itens serão apagados, voltam para o estoque e nada entra no caixa.</span></div>
     <div class="linha"><button class="btn" data-act="naoCancelar">Manter</button><button class="btn perigo" data-act="simCancelar">Sim, cancelar</button></div>`;
+  } else if (tipo === "func") {
+    const ref = cent(its.reduce((s, i) => s + (i.ref || 0) * i.qtd, 0));
+    pe = `<div class="total"><span>Sem valor · não entra no caixa</span><b class="num" style="font-size:15px">referência ${brl(ref)}</b></div>
+    ${c ? `<div class="linha"><button class="btn ouro" data-act="regConsumo">Registrar consumo</button></div>${ehCaixa() ? `<div class="linha"><button class="btn limpo" data-act="cancelar">Cancelar consumo</button></div>` : ""}`
+      : `<p style="color:var(--muted);margin:0;font-size:13px">Toque nos produtos que o funcionário vai consumir. Eles baixam o estoque, sem valor.</p>`}`;
   } else {
     pe = `<div class="total"><span>Total</span><b class="num">${brl(tot)}</b></div>
     ${c ? `<div class="linha"><button class="btn conta" data-act="conta">${c.status === "conta" ? "Desfazer pedido de conta" : "Pedir conta"}</button><button class="btn" data-act="trAbrir">Transferir / juntar</button></div>` : ""}
@@ -1022,11 +1095,11 @@ function painel() {
       <div class="linha"><button class="btn limpo" data-act="printPrevia">Imprimir prévia</button><button class="btn limpo" data-act="cancelar">Cancelar comanda</button></div>`
       : `<p style="color:var(--muted);margin:0">Toque nos produtos para abrir a comanda.</p>`}`;
   }
-  const cab = S.cliForm != null ? `<span class="cli-edit"><input id="cliNome" value="${esc(S.cliForm)}" maxlength="40" placeholder="Nome do cliente"><button class="btn peq ouro" data-act="cliSalvar">OK</button></span>`
+  const cab = tipo === "func" ? "" : S.cliForm != null ? `<span class="cli-edit"><input id="cliNome" value="${esc(S.cliForm)}" maxlength="40" placeholder="Nome do cliente"><button class="btn peq ouro" data-act="cliSalvar">OK</button></span>`
     : `<button class="cli-btn" data-act="cliEditar">${c0 && c0.cliente ? esc(c0.cliente) : "+ nome do cliente"}</button>`;
   return `<div class="veu" data-act="fechar"></div>
-  <section class="painel" role="dialog" aria-label="${nomeTipo(tipo)} ${n}">
-   <div class="p-topo"><h2>${nomeTipo(tipo)} ${n}</h2><span class="est ${st}">${st === "livre" ? "Livre" : st === "conta" ? "Pediu a conta" : "Aberta"}</span>
+  <section class="painel" role="dialog" aria-label="${esc(nomeCom(tipo, n))}">
+   <div class="p-topo"><h2>${esc(nomeCom(tipo, n))}</h2><span class="est ${st}">${st === "livre" ? "Livre" : st === "conta" ? "Pediu a conta" : "Aberta"}</span>
     ${c ? `<span style="color:var(--muted);font-size:13px" class="num">desde ${hora(c.abertaEm)}</span>` : ""}${cab}<button class="fechar" data-act="fechar" aria-label="Fechar">×</button></div>
    <div class="p-corpo">
     ${pesoP ? `<div class="peso-resumo"><span>${its.length} ${its.length === 1 ? "item" : "itens"} na comanda</span><span>Total atual <b class="num">${brl(tot)}</b></span></div>` : `<div><p class="rotulo">Pedido</p>${its.length ? `<div class="itens">${its.map(i => `<div class="item"><div class="nm"><b>${esc(i.nome)}</b>${i.s ? (pendente(i) > 0 ? `<span class="st-brasa">${SETORES[i.s].fazendo}${i.qtd > 1 && i.f ? " " + pendente(i) : ""}</span>` : `<span class="st-pronto">${SETORES[i.s].pronto}</span>`) : ""}${i.hh ? `<span class="st-happy">Happy hour</span>` : ""}
@@ -1075,18 +1148,20 @@ function render() {
   const ae = document.activeElement; const aid = ae && ae.id; const sel = aid && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
   const st = setorDoAparelho();
   if (st) S.view = SETORES[st].view;
-  else if (!ehCaixa() && !["mesas", "fichas", ...setoresEmUso().map(s => SETORES[s].view)].includes(S.view)) S.view = "mesas";
+  else if (!ehCaixa() && !["mesas", "fichas", "func", ...setoresEmUso().map(s => SETORES[s].view)].includes(S.view)) S.view = "mesas";
   document.querySelectorAll("[data-vis]").forEach(b => b.hidden = !menuVisivel(b));
   document.querySelectorAll(".menu button").forEach(b => b.setAttribute("aria-current", b.dataset.v === S.view));
   const ab = Object.values(S.abertas).filter(c => itensDe(c).length);
   document.getElementById("bMesas").textContent = ab.filter(c => c.tipo === "mesa").length || "";
   document.getElementById("bFichas").textContent = ab.filter(c => c.tipo === "ficha").length || "";
+  { const bf = document.getElementById("bFunc"); if (bf) bf.textContent = ab.filter(c => c.tipo === "func").length || "" }
   for (const [k, ST] of Object.entries(SETORES)) { const n = filaSetor(k).reduce((s, g) => s + g.qtd, 0); document.getElementById(ST.badge).textContent = n || ""; avisarSom(k, n) }
   const baixos = (cfg().produtos || []).filter(p => p.controla && situacao(p).cls !== "ok").length;
   document.getElementById("bEstoque").textContent = baixos || "";
   document.getElementById("bCaixa").textContent = S.turno && S.turno.aberto ? "" : "!";
   document.getElementById("titulo").textContent = TITULOS[S.view];
   const sub = { mesas: `${cfg().numMesas} mesas`, fichas: `${cfg().numFichas} comandas de balcão`, caixa: dataBR(S.dia), relatorios: "Vendas, atendentes e horários", estoque: "Atualizado a cada pedido", cardapio: `${(cfg().produtos || []).length} produtos`, config: "Espetinho, licença, Pix e celulares" };
+  if (S.view === "func") sub.func = "Consumo sem valor, só para controle";
   document.getElementById("subtitulo").textContent = st ? "Toque em Pronto e o garçom é avisado no celular" : SETOR_DA_VIEW[S.view] ? "Pedidos para preparar" : !ehCaixa() ? "Modo atendente" + (S.nome ? " · " + S.nome : "") : sub[S.view];
   document.getElementById("quem").innerHTML = S.nome ? `<b>${esc(S.nome)}</b>${{ garcom: "Atendente", caixa: "Caixa", cozinha: "Cozinha", bar: "Bar", churrasqueira: "Churrasqueira" }[S.papel] || ""}` : "";
   document.getElementById("happyTopo").hidden = !happyAgora();
@@ -1099,7 +1174,7 @@ function render() {
   let h = "";
   if (S.err) h += `<div class="aviso perigo"><span>${esc(S.err)}</span></div>`;
   const vSetor = SETOR_DA_VIEW[S.view];
-  h += vSetor ? viewSetor(vSetor) : ({ mesas: () => viewGrade("mesa"), fichas: () => viewGrade("ficha"), caixa: viewCaixa, relatorios: viewRelatorios, estoque: viewEstoque, cardapio: viewCardapio, config: viewConfig })[S.view]();
+  h += vSetor ? viewSetor(vSetor) : ({ mesas: () => viewGrade("mesa"), fichas: () => viewGrade("ficha"), caixa: viewCaixa, relatorios: viewRelatorios, estoque: viewEstoque, cardapio: viewCardapio, config: viewConfig, func: viewFunc })[S.view]();
   document.getElementById("app").innerHTML = h;
   document.getElementById("panelRoot").innerHTML = painel();
   document.body.style.overflow = S.open ? "hidden" : "";
@@ -1154,6 +1229,9 @@ document.addEventListener("click", async e => {
     case "voltar": S.closing = null; render(); break;
     case "finalizar": if (adm) fecharConta(); break;
     case "cancelar": if (adm) { S.confirmCancel = true; render() } break;
+    case "regConsumo": registrarConsumo(S.open); break;
+    case "addFunc": if (adm) addFuncionario(); break;
+    case "rmFunc": if (adm) rmFuncionario(+b.dataset.n); break;
     case "naoCancelar": S.confirmCancel = false; render(); break;
     case "simCancelar": if (adm) { const key = S.open; fecharPainel(); cancelarComanda(key) } break;
     case "ponto": S.ponto = b.dataset.p; render(); break;
@@ -1295,6 +1373,7 @@ document.addEventListener("input", e => {
   else if (t.id === "obsNova") { S.obs = t.value }
   else if (t.id === "obsEdit") { S.obsEditVal = t.value }
   else if (t.id === "cliNome") { S.cliForm = t.value }
+  else if (t.id === "funcNome") { S.funcForm = t.value }
   else if (t.id === "estQtd") { S.estForm.v = t.value }
   else if (t.id === "aj-couvertAuto" && S.aj) { S.aj.couvertAuto = t.checked }
   else if (t.id === "aj-happyAtivo" && S.aj) { S.aj.happyAtivo = t.checked }
@@ -1330,6 +1409,7 @@ document.addEventListener("keydown", e => {
     if (id === "obsEdit") document.querySelector('[data-act="obsSalvar"]')?.click();
     if (id === "estQtd") salvarEstoque();
     if (id === "cliNome") salvarCliente();
+    if (id === "funcNome") addFuncionario();
     if (id === "trNum") document.querySelector('[data-act="trOk"]')?.click();
     if (id === "cxValor") document.querySelector('[data-act="cxAbrir"],[data-act="cxMov"],[data-act="cxFechar"]')?.click();
     if (id === "pagValor") document.querySelector('[data-act="finalizar"]')?.click();
