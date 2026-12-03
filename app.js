@@ -710,7 +710,8 @@ async function confirmarPin() {
   }
   render();
 }
-function liberarCaixa() { S.caixaLiberado = true; S.pin = { v: "", v2: "", etapa: 1, erro: "" }; guardar("me_caixa_ate", String(Date.now() + LIBERADO_HORAS * 3600000)); S.view = "mesas" }
+function liberarCaixa() { S.caixaLiberado = true; S.pin = { v: "", v2: "", etapa: 1, erro: "" }; guardar("me_caixa_ate", String(Date.now() + LIBERADO_HORAS * 3600000)); S.view = "mesas";
+  if (!(S.turno && S.turno.aberto)) { S.view = "caixa"; S.dia = hoje(); S.caixaForm = { tipo: "abrir", v: "", motivo: "" }; setTimeout(() => document.getElementById("cxValor")?.focus(), 80) } }
 function bloquearCaixa() { S.caixaLiberado = false; guardar("me_caixa_ate", null); S.open = null; render() }
 
 /* ---------- telas: trabalho ---------- */
@@ -804,7 +805,7 @@ function blocoTurno() {
   const t = S.turno, f = S.caixaForm;
   const campo = (rot, ph) => `<label class="campo">${rot}<input id="cxValor" inputmode="decimal" value="${esc(f.v)}" placeholder="${ph}" autocomplete="off"></label>`;
   if (!t || !t.aberto) {
-    if (f && f.tipo === "abrir") return `<section class="cartao turno"><h3>Abrir o caixa</h3>${campo("Fundo de troco na gaveta (R$)", "0,00")}
+    if (f && f.tipo === "abrir") return `<section class="cartao turno"><h3>Abrir o caixa</h3><p>Conte o dinheiro que está na gaveta para começar o dia (o troco). No fechamento, o sistema usa esse valor para conferir a gaveta.</p>${campo("Troco inicial na gaveta (R$)", "0,00")}
       <div class="linha"><button class="btn" data-act="cxCancelar">Voltar</button><button class="btn ouro" data-act="cxAbrir">Abrir caixa</button></div></section>`;
     return `<section class="cartao turno fechado"><div><h3>Caixa fechado</h3><p>Abra o caixa com o fundo de troco no começo do expediente. No fim, o fechamento confere o dinheiro da gaveta.</p></div>
       <button class="btn ouro" data-act="cxForm" data-t="abrir">Abrir caixa</button></section>`;
@@ -812,7 +813,9 @@ function blocoTurno() {
   const movs = S.caixamovHoje.filter(m => m.t >= t.abertoEm);
   const sang = movs.filter(m => m.tipo === "sangria").reduce((s, m) => s + m.valor, 0), ref = movs.filter(m => m.tipo === "reforco").reduce((s, m) => s + m.valor, 0);
   let corpo = "";
-  if (f && (f.tipo === "sangria" || f.tipo === "reforco")) corpo = `<div class="cx-form">${campo(f.tipo === "sangria" ? "Valor retirado da gaveta (R$)" : "Valor colocado na gaveta (R$)", "0,00")}
+  if (f && f.tipo === "fundo") corpo = `<div class="cx-form">${campo("Troco inicial correto (R$)", moedaTxt(t.fundo || 0))}
+    <div class="linha"><button class="btn" data-act="cxCancelar">Voltar</button><button class="btn ouro" data-act="cxFundo">Salvar troco</button></div></div>`;
+  else if (f && (f.tipo === "sangria" || f.tipo === "reforco")) corpo = `<div class="cx-form">${campo(f.tipo === "sangria" ? "Valor retirado da gaveta (R$)" : "Valor colocado na gaveta (R$)", "0,00")}
     <label class="campo">Motivo (opcional)<input id="cxMotivo" value="${esc(f.motivo || "")}" maxlength="80" placeholder="${f.tipo === "sangria" ? "Ex.: pagamento do gelo" : "Ex.: mais troco"}"></label>
     <div class="linha"><button class="btn" data-act="cxCancelar">Voltar</button><button class="btn ouro" data-act="cxMov">${f.tipo === "sangria" ? "Registrar sangria" : "Registrar reforço"}</button></div></div>`;
   else if (f && f.tipo === "fechar") corpo = f.carregando ? `<p>Juntando as vendas do turno…</p>` : `<div class="cx-form">
@@ -824,7 +827,7 @@ function blocoTurno() {
     <p class="mini">Pix ${brl(f.res.por.Pix || 0)} · Débito ${brl(f.res.por["Débito"] || 0)} · Crédito ${brl(f.res.por["Crédito"] || 0)} · Total vendido ${brl(f.res.total)} em ${f.res.n} atendimento(s)</p>
     <div class="linha"><button class="btn" data-act="cxCancelar">Voltar</button><button class="btn ouro" data-act="cxFechar">Fechar caixa e imprimir</button></div></div>`;
   return `<section class="cartao turno aberto"><div class="turno-cab"><div><h3>Caixa aberto</h3><p>Desde ${new Date(t.abertoEm).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${t.por ? " · " + esc(t.por) : ""} · fundo ${brl(t.fundo || 0)}${sang ? " · sangrias " + brl(sang) : ""}${ref ? " · reforços " + brl(ref) : ""}</p></div>
-    ${f ? "" : `<div class="linha"><button class="btn peq" data-act="cxForm" data-t="sangria">Sangria</button><button class="btn peq" data-act="cxForm" data-t="reforco">Reforço</button><button class="btn peq ouro" data-act="cxPreFechar">Fechar caixa</button></div>`}</div>${corpo}</section>`;
+    ${f ? "" : `<div class="linha"><button class="btn peq" data-act="cxForm" data-t="fundo">Corrigir troco</button><button class="btn peq" data-act="cxForm" data-t="sangria">Sangria</button><button class="btn peq" data-act="cxForm" data-t="reforco">Reforço</button><button class="btn peq ouro" data-act="cxPreFechar">Fechar caixa</button></div>`}</div>${corpo}</section>`;
 }
 function imprimirResumo(regs) {
   const res = resumoVendas(regs);
@@ -848,6 +851,8 @@ function viewCaixa() {
   <p style="color:var(--muted);margin:-4px 0 12px;font-size:13px">Dia: de ${CORTE}h às ${inicioNoite()}h · Noite: das ${inicioNoite()}h até ${CORTE}h da madrugada (conta no caixa do dia em que começou). O horário muda em Ajustes.</p>
   <div class="kpis">
     <div class="kpi cartao dest"><small>${S.periodo === "todos" ? "Total recebido" : PERIODO_NOME[S.periodo]} ${S.dia === hoje() ? "hoje" : "em " + dataBR(S.dia)}</small><b class="num">${brl(res.total)}</b></div>
+    ${S.dia === hoje() && S.turno && S.turno.aberto ? (() => { const t = S.turno; const din = S.fechadasHoje.filter(r => r.fechadaEm >= t.abertoEm).reduce((s, r) => s + formasDe(r).filter(x => x.forma === "Dinheiro").reduce((a, x) => a + x.valor, 0), 0); const mv = S.caixamovHoje.filter(m => m.t >= t.abertoEm); const gaveta = cent((t.fundo || 0) + din + mv.filter(m => m.tipo === "reforco").reduce((a, m) => a + m.valor, 0) - mv.filter(m => m.tipo === "sangria").reduce((a, m) => a + m.valor, 0));
+      return `<div class="kpi cartao"><small>Troco inicial</small><b class="num">${brl(t.fundo || 0)}</b></div><div class="kpi cartao"><small>Deve ter na gaveta agora</small><b class="num">${brl(gaveta)}</b></div>` })() : ""}
     ${S.periodo === "todos" ? `<div class="kpi cartao"><small>Turno do dia</small><b class="num">${brl(somaP("dia"))}</b></div><div class="kpi cartao"><small>Turno da noite</small><b class="num">${brl(somaP("noite"))}</b></div>` : ""}
     ${FORMAS.map(p => `<div class="kpi cartao"><small>${p}</small><b class="num">${brl(res.por[p])}</b><div class="barra"><i style="width:${res.total ? Math.round(res.por[p] / res.total * 100) : 0}%"></i></div></div>`).join("")}
     <div class="kpi cartao"><small>Atendimentos</small><b class="num">${res.n}</b></div>
@@ -1321,6 +1326,7 @@ document.addEventListener("click", async e => {
     case "cxForm": S.caixaForm = { tipo: b.dataset.t, v: "", motivo: "" }; render(); document.getElementById("cxValor")?.focus(); break;
     case "cxCancelar": S.caixaForm = null; render(); break;
     case "cxAbrir": if (adm) abrirTurno(); break;
+    case "cxFundo": if (adm) { const v = num(S.caixaForm && S.caixaForm.v); if (!(v >= 0)) { toast("Digite o valor do troco."); break } gravar([{ op: "set", p: "dados/turno", d: { fundo: cent(v) } }], "Troco inicial corrigido para " + brl(v)); S.caixaForm = null; render() } break;
     case "cxMov": if (adm) movCaixa(S.caixaForm.tipo); break;
     case "cxPreFechar": if (adm) prepararFechamento(); break;
     case "cxFechar": if (adm) fecharTurno(); break;
