@@ -76,7 +76,7 @@ const S = {
   draft: null, aj: null, peso: null, estForm: null, ultimo: null, err: "", pendente: false, conectado: true,
   ponto: "", obs: "", editObs: null, obsEditVal: undefined, sabor: null, cliForm: null,
   caixaForm: null, rel: { de: hoje(), ate: hoje(), dados: null, carregando: false },
-  pin: { v: "", v2: "", etapa: 1, erro: "" }, avisos: [], consumosHoje: [], funcForm: "",
+  pin: { v: "", v2: "", etapa: 1, erro: "" }, avisos: [], consumosHoje: [], funcForm: "", rank: { de: "", ate: "", dados: null, carregando: false },
   login: { modo: "entrar", email: "", senha: "", senha2: "", erro: "", ok: "", ocupado: false },
 };
 const desligar = { loja: null, abertas: null, estoque: null, logo: null, turno: null, hoje: null, fechadas: null, cxmov: null, consumo: null };
@@ -314,6 +314,69 @@ function rmFuncionario(n) {
   if (!confirm("Tirar " + nomeFunc(n) + " da lista? O consumo já registrado continua nos relatórios.")) return;
   gravar([{ op: "set", p: "", d: { config: { funcionarios: (cfg().funcionarios || []).filter(f => f.n !== n) } } }]);
 }
+/* ranking de vendas por funcionário (para bonificação) */
+async function carregarRanking() {
+  const K = S.rank;
+  if (!K.de) { K.de = hoje().slice(0, 8) + "01"; K.ate = hoje() }
+  K.carregando = true; render();
+  try {
+    const regs = await banco.lerColecao("fechadas", [["dia", ">=", K.de], ["dia", "<=", K.ate]]);
+    const pessoas = {};
+    const simples = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+    const chave = nome => { const n = String(nome || "").trim(); const f = (cfg().funcionarios || []).find(x => simples(x.nome) === simples(n)); return f ? f.nome : (n || "Sem nome") };
+    for (const r of regs) {
+      const sub = (r.itens || []).reduce((s, i) => s + totalItem(i), 0) || 1;
+      for (const i of r.itens || []) {
+        const nome = chave(i.por || r.abriu);
+        const pe = pessoas[nome] || (pessoas[nome] = { nome, valor: 0, itens: 0, contas: new Set(), servico: 0 });
+        pe.valor = cent(pe.valor + totalItem(i)); pe.itens += i.un === "kg" ? 1 : i.qtd; pe.contas.add(r.id || r.fechadaEm);
+        if (r.taxa > 0) pe.servico = cent(pe.servico + r.taxa * totalItem(i) / sub);
+      }
+    }
+    const lista = Object.values(pessoas).map(x => ({ ...x, contas: x.contas.size })).sort((a, b) => b.valor - a.valor);
+    K.dados = { lista, total: cent(lista.reduce((s, x) => s + x.valor, 0)) };
+  } catch (e) { K.dados = null; toast("Precisa de internet para juntar as vendas.") }
+  K.carregando = false; render();
+}
+const bonusPct = () => Math.max(0, +(cfg().bonusPct || 0));
+function blocoRanking() {
+  const K = S.rank, D = K.dados, h = hoje(), mes = h.slice(0, 8) + "01";
+  const [a, m] = h.split("-").map(Number); const mesAnt = dataISO(new Date(a, m - 2, 1)), fimMesAnt = dataISO(new Date(a, m - 1, 0));
+  const at = (t, de, ate) => `<button class="btn peq${K.de === de && K.ate === ate ? " ouro" : ""}" data-act="rkPeriodo" data-de="${de}" data-ate="${ate}">${t}</button>`;
+  const pct = bonusPct();
+  let corpo;
+  if (K.carregando) corpo = `<div class="vazio">Juntando as vendas…</div>`;
+  else if (!D) corpo = `<div class="vazio">Escolha o período.</div>`;
+  else if (!D.lista.length) corpo = `<div class="vazio">Nenhuma venda neste período.</div>`;
+  else {
+    const max = D.lista[0].valor || 1;
+    corpo = `<div class="cartao tabela"><table><thead><tr><th>#</th><th>Funcionário</th><th class="r">Vendeu</th><th>Participação</th><th class="r">Itens</th><th class="r">Atendimentos</th><th class="r">Serviço</th>${pct ? `<th class="r">Bônus (${String(pct).replace(".", ",")}%)</th>` : ""}</tr></thead><tbody>
+      ${D.lista.map((x, i) => `<tr${i === 0 ? ' class="rk-1"' : ""}><td class="num"><b>${i + 1}º</b></td><td><b>${esc(x.nome)}</b></td><td class="r num"><b>${brl(x.valor)}</b></td>
+        <td class="rk-barra"><i style="width:${Math.round(x.valor / max * 100)}%"></i><small class="num">${D.total ? Math.round(x.valor / D.total * 100) : 0}%</small></td>
+        <td class="r num">${Math.round(x.itens)}</td><td class="r num">${x.contas}</td><td class="r num">${brl(x.servico)}</td>${pct ? `<td class="r num"><b>${brl(cent(x.valor * pct / 100))}</b></td>` : ""}</tr>`).join("")}
+      </tbody></table></div>
+      <p class="mini">Cada item conta para quem lançou (o nome digitado no celular). "Atendimentos" é em quantas contas a pessoa lançou algum item. O consumo dos funcionários não entra aqui.</p>`;
+  }
+  return `<div class="secao"><h2>Ranking de vendas</h2><span>para bonificação · ${dataBR(K.de)} a ${dataBR(K.ate)}</span></div>
+  <div class="barra-ferr rel-filtro">${at("Hoje", h, h)}${at("7 dias", somaDias(h, -6), h)}${at("Este mês", mes, h)}${at("Mês passado", mesAnt, fimMesAnt)}
+    <label class="campo">De <input type="date" id="rkDe" class="inp" value="${K.de}"></label><label class="campo">Até <input type="date" id="rkAte" class="inp" value="${K.ate}"></label>
+    <label class="campo">Bônus (% sobre o que vendeu)<input id="rkBonus" class="inp" inputmode="decimal" value="${pct ? String(pct).replace(".", ",") : ""}" placeholder="Ex.: 2" style="width:110px"></label>
+    ${D && D.lista.length ? `<button class="btn" data-act="rkImprimir">Imprimir</button><button class="btn" data-act="rkPlanilha">Baixar planilha</button>` : ""}</div>${corpo}`;
+}
+function imprimirRanking() {
+  const K = S.rank, D = K.dados; if (!D) return; const pct = bonusPct();
+  document.getElementById("cupom").innerHTML = `${S.logo ? `<img class="clogo" src="${S.logo}" alt="">` : ""}<h3>${esc(cfg().nome || NOME_APP)}</h3>
+  <p><b>Ranking de vendas</b><br>${dataBR(K.de)} a ${dataBR(K.ate)}</p><hr>
+  <table>${D.lista.map((x, i) => `<tr><td>${i + 1}º ${esc(x.nome)}<br><small>${Math.round(x.itens)} itens · ${x.contas} atend.${pct ? " · bônus " + brl(cent(x.valor * pct / 100)) : ""}</small></td><td class="r">${brl(x.valor)}</td></tr>`).join("")}</table><hr>
+  <table><tr><td><b>TOTAL</b></td><td class="r"><b>${brl(D.total)}</b></td></tr></table>`;
+  window.print();
+}
+function planilhaRanking() {
+  const K = S.rank, D = K.dados; if (!D) return; const pct = bonusPct();
+  const L = [csvCampo(`${cfg().nome || "Espetinho"} - Ranking de vendas de ${dataBR(K.de)} a ${dataBR(K.ate)}`), "", ["Posição", "Funcionário", "Vendeu (R$)", "Itens", "Atendimentos", "Serviço (R$)", ...(pct ? [`Bônus ${pct}% (R$)`] : [])].map(csvCampo).join(";")];
+  D.lista.forEach((x, i) => L.push([i + 1 + "º", x.nome, brlCsv(x.valor), String(Math.round(x.itens)), String(x.contas), brlCsv(x.servico), ...(pct ? [brlCsv(x.valor * pct / 100)] : [])].map(csvCampo).join(";")));
+  baixar(`ranking-vendas-${K.de}-a-${K.ate}.csv`, "\ufeff" + L.join("\r\n"), "text/csv;charset=utf-8");
+}
 function viewFunc() {
   const lista = cfg().funcionarios || [];
   const cards = lista.map(f => {
@@ -333,7 +396,8 @@ function viewFunc() {
   <div class="secao"><h2>Consumo registrado hoje</h2><span>${hojeL.length ? "valor de referência " + brl(totRef) + " · não entra no caixa" : ""}</span></div>
   ${hojeL.length ? `<div class="cartao tabela"><table><thead><tr><th>Hora</th><th>Funcionário</th><th>Itens</th><th class="r">Valor de referência</th></tr></thead><tbody>
     ${hojeL.map(x => `<tr><td class="num">${hora(x.t)}</td><td><b>${esc(x.func)}</b></td><td class="it">${esc(x.itens.map(descreverItem).join(", "))}</td><td class="r num">${brl(x.ref || 0)}</td></tr>`).join("")}</tbody></table></div>`
-    : `<div class="vazio">Nenhum consumo registrado hoje.</div>`}`;
+    : `<div class="vazio">Nenhum consumo registrado hoje.</div>`}
+  ${ehCaixa() ? blocoRanking() : ""}`;
 }
 
 function cancelarComanda(key) {
@@ -606,7 +670,8 @@ function telaPapel() {
   return `<div class="login-fundo"><div class="papeis">
     ${S.logo ? `<img class="login-logo" src="${S.logo}" alt="">` : `<svg class="login-marca" viewBox="0 0 48 48"><use href="#i-marca"/></svg>`}
     <h2>${esc(cfg().nome || NOME_APP)}</h2>
-    <label class="campo nome-aparelho">Seu nome (aparece nos pedidos e nos relatórios)<input id="nomeAparelho" value="${esc(S.nome)}" maxlength="24" placeholder="Ex.: Hudson" autocomplete="off"></label>
+    <label class="campo nome-aparelho">Seu nome (aparece nos pedidos e nos relatórios)<input id="nomeAparelho" value="${esc(S.nome)}" maxlength="24" placeholder="Ex.: Hudson" autocomplete="off" list="listaFuncNomes"></label>
+    <datalist id="listaFuncNomes">${(cfg().funcionarios || []).map(f => `<option value="${esc(f.nome)}">`).join("")}</datalist>
     <p>Este aparelho vai ser usado como:</p>
     ${op("garcom", "Atendente", "Lança os pedidos nas mesas e no balcão.", "i-mesa")}
     ${op("churrasqueira", "Churrasqueira", "Mostra o que vai para a brasa. Fica perto da churrasqueira.", "i-fogo")}
@@ -1197,7 +1262,7 @@ document.addEventListener("click", async e => {
   const adm = ehCaixa();
   switch (a) {
     case "view": S.view = b.dataset.v; S.draft = null; S.aj = null; S.estForm = null; S.caixaForm = null;
-      if (S.view === "caixa") ouvirDia(); if (S.view === "estoque") carregarMovs(); if (S.view === "relatorios" && !S.rel.dados) carregarRelatorio();
+      if (S.view === "caixa") ouvirDia(); if (S.view === "estoque") carregarMovs(); if (S.view === "relatorios" && !S.rel.dados) carregarRelatorio(); if (S.view === "func" && ehCaixa() && !S.rank.dados) carregarRanking();
       render(); window.scrollTo(0, 0); break;
     case "abrir": S.open = b.dataset.k; render(); break;
     case "fechar": fecharPainel(); break;
@@ -1232,6 +1297,9 @@ document.addEventListener("click", async e => {
     case "regConsumo": registrarConsumo(S.open); break;
     case "addFunc": if (adm) addFuncionario(); break;
     case "rmFunc": if (adm) rmFuncionario(+b.dataset.n); break;
+    case "rkPeriodo": S.rank.de = b.dataset.de; S.rank.ate = b.dataset.ate; carregarRanking(); break;
+    case "rkImprimir": imprimirRanking(); break;
+    case "rkPlanilha": planilhaRanking(); break;
     case "naoCancelar": S.confirmCancel = false; render(); break;
     case "simCancelar": if (adm) { const key = S.open; fecharPainel(); cancelarComanda(key) } break;
     case "ponto": S.ponto = b.dataset.p; render(); break;
@@ -1388,6 +1456,8 @@ document.addEventListener("change", e => {
   const t = e.target;
   if (t.id === "logoArq") { enviarLogo(t.files[0]); t.value = ""; return }
   if (t.id === "dia" && t.value) { S.dia = t.value; ouvirDia(); render() }
+  if ((t.id === "rkDe" || t.id === "rkAte") && t.value) { S.rank[t.id === "rkDe" ? "de" : "ate"] = t.value; if (S.rank.de > S.rank.ate) S.rank.ate = S.rank.de; carregarRanking() }
+  if (t.id === "rkBonus" && ehCaixa()) { const v = Math.min(100, Math.max(0, num(t.value) || 0)); gravar([{ op: "set", p: "", d: { config: { bonusPct: v } } }], v ? "Bônus de " + String(v).replace(".", ",") + "% salvo" : "Bônus desligado") }
   if ((t.id === "relDe" || t.id === "relAte") && t.value) { S.rel[t.id === "relDe" ? "de" : "ate"] = t.value; if (S.rel.de > S.rel.ate) S.rel.ate = S.rel.de; carregarRelatorio() }
   if (t.dataset.p != null && S.draft && t.tagName === "SELECT") S.draft[+t.dataset.p][t.dataset.k] = t.value;
 });

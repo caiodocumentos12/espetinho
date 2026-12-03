@@ -495,3 +495,8 @@ table.conf tr.tot td{border-top:1px solid var(--line);font-weight:800;font-size:
 .func-card .mesa{width:100%}
 .func-card .func-nome{font-size:20px;line-height:1.15;word-break:break-word}
 .func-x{position:absolute;top:6px;right:6px;width:26px;height:26px;border-radius:8px;border:0;background:var(--surface2);color:var(--muted);font-weight:700}
+/* ranking de vendas */
+.rk-barra{min-width:120px}
+.rk-barra i{display:inline-block;height:10px;border-radius:5px;background:var(--ouro);vertical-align:middle;margin-right:6px;max-width:70%}
+.rk-barra small{color:var(--muted)}
+tr.rk-1 td{background:var(--ouro-soft)}
