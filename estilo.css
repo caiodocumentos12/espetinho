@@ -401,3 +401,92 @@ html[data-modo="cozinha"] main{padding-bottom:24px}
 .pnome{display:flex;flex-direction:column;gap:4px}
 .prow .sab{font-size:12px;padding:6px 10px}
 .sabores{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-bottom:12px}
+
+/* ===================== Novidades 3.1 ===================== */
+.quem{font-size:13px;color:var(--side-mut);display:flex;flex-direction:column;padding:0 4px 8px}
+.quem b{color:var(--side-ink);font-size:14px}
+.happy-tag{background:#F5B400;color:#3A2700;font-weight:800;font-size:12px;padding:5px 10px;border-radius:999px;letter-spacing:.02em}
+.mesa .cli{font-size:12px;font-weight:650;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.cli-btn{border:1px dashed var(--line2);background:var(--surface2);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;color:var(--ink);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cli-edit{display:flex;gap:6px;align-items:center}
+.cli-edit input{padding:6px 10px;border-radius:9px;border:1px solid var(--line2);background:var(--surface);width:160px}
+.st-happy{display:inline-block;margin-left:6px;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#FFF1C2;color:#7A5200}
+.prod.promo{border-color:#F5B400;background:linear-gradient(180deg,#FFF8DF,var(--surface))}
+.prod.promo span s{color:var(--muted);font-weight:500;margin-right:2px}
+.prod.sem{opacity:.55}
+.prod small{color:var(--perigo);font-weight:700;font-size:11px}
+.prod.s-cozinha .kg{color:var(--aviso)} .prod.s-bar .kg{color:var(--ouro)} .prod.s-churrasqueira .kg{color:var(--perigo)}
+.ponto input{width:100%}
+.pedido-brasa h3 small{font-size:13px;font-weight:600;color:var(--muted);margin-left:6px}
+.pedido-brasa .nm small{display:block;font-size:12px;color:var(--muted)}
+.nome-aparelho{text-align:left;color:#fff;font-weight:600}
+.nome-aparelho input{margin-top:6px;padding:12px 14px;border-radius:12px;border:2px solid transparent;font-size:17px;width:100%;background:#fff;color:#17202A}
+.nome-aparelho input:focus{border-color:var(--ouro);outline:none}
+
+/* cardápio com happy hour e preparo */
+.prow.gb{grid-template-columns:minmax(170px,2fr) minmax(110px,1fr) 104px 92px 92px 124px 96px 76px 40px}
+
+/* caixa: turno */
+.turno{padding:16px 18px;margin-bottom:16px;display:flex;flex-direction:column;gap:12px}
+.turno.fechado{flex-direction:row;align-items:center;justify-content:space-between;gap:16px;border-color:var(--aviso);background:var(--aviso-soft)}
+.turno.aberto{border-left:5px solid var(--ok)}
+.turno h3{margin:0 0 2px;font-size:17px}
+.turno p{margin:0;color:var(--muted);font-size:14px}
+.turno-cab{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.turno-cab .linha{max-width:none;width:auto}
+.turno .campo{max-width:420px}
+.cx-form{display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--line);padding-top:12px}
+.cx-form .linha{max-width:440px}
+table.conf{max-width:420px}
+table.conf td{padding:6px 0;border:0}
+table.conf tr.tot td{border-top:1px solid var(--line);font-weight:800;font-size:16px;padding-top:10px}
+.dif{font-weight:800;font-size:18px;margin:0!important}
+.dif.ok{color:var(--ok)!important} .dif.sobra{color:var(--aviso)!important} .dif.falta{color:var(--perigo)!important}
+.mini{font-size:13px;color:var(--muted)}
+
+/* fechar conta */
+.fech-linhas{display:flex;flex-direction:column;gap:6px;font-size:14px}
+.fech-linhas>div,.fech-linhas>label{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.fech-linhas .ck-taxa b{margin-left:auto}
+.desc-ctl{display:flex;gap:4px;align-items:center;margin-left:auto;margin-right:8px}
+.desc-ctl input{width:76px;padding:6px 8px;border-radius:8px;border:1px solid var(--line2);background:var(--surface);text-align:right}
+.desc-ctl button{border:1px solid var(--line2);background:var(--surface);border-radius:8px;padding:5px 9px;font-weight:700;font-size:13px}
+.desc-ctl button[aria-pressed="true"]{background:var(--side);color:#fff;border-color:var(--side)}
+.fech-linhas .desc b{min-width:84px;text-align:right}
+.pagos{border:1px solid var(--line);border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;background:var(--surface2)}
+.pagos>div{display:flex;align-items:center;gap:10px;padding:5px 0}
+.pagos>div span{flex:1}
+.pagos .x{border:0;background:var(--perigo-soft);color:var(--perigo);width:28px;height:28px;border-radius:8px;font-weight:700}
+.pagos .falta{border-top:1px solid var(--line);font-weight:800}
+.pix-conta{display:flex;gap:14px;align-items:center;text-align:left;padding:12px}
+.pix-conta .pix-qr svg{width:150px;height:150px}
+.pix-conta p{margin:0;font-size:13px}
+
+/* relatórios */
+.rel-filtro{flex-wrap:wrap;align-items:flex-end}
+.rel-grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-top:14px;align-items:start}
+.rel-grade .tabela{box-shadow:none;border:0}
+.barras{display:flex;flex-direction:column;gap:5px}
+.bar-l{display:grid;grid-template-columns:44px 1fr 96px;align-items:center;gap:8px;font-size:13px}
+.bar-l.larga{grid-template-columns:120px 1fr 96px}
+.bar-l span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar-l i{display:block;height:14px;border-radius:5px;background:var(--ouro);min-width:2px}
+.bar-l b{text-align:right}
+
+/* ajustes */
+.dias{display:flex;flex-wrap:wrap;gap:6px}
+.dias button{border:1px solid var(--line2);background:var(--surface);border-radius:999px;padding:7px 13px;font-weight:650;font-size:13px}
+.dias button[aria-pressed="true"]{background:var(--ouro);border-color:var(--ouro);color:var(--ouro-ink)}
+.qr-end{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.qr-end>svg{border-radius:10px;border:1px solid var(--line)}
+.qr-end>div{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.qr-end .endereco{font-size:18px;font-weight:800}
+@media (max-width:900px){
+  .turno.fechado{flex-direction:column;align-items:stretch}
+  .bar-l.larga{grid-template-columns:92px 1fr 84px}
+  .pix-conta{flex-direction:column;text-align:center}
+}
+.prod:has(.kg) b{padding-right:20px}
+.qr-end>svg{width:170px;height:170px}
+.prod.sem small{position:static;display:block;font-size:11px}
+.bloco .linha .btn{white-space:normal;line-height:1.2}
