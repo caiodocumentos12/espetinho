@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1b1410">
+<title>Mestre Licenças</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="../icone-192.png">
+<link rel="apple-touch-icon" href="../icone-192.png">
+<link rel="stylesheet" href="../estilo.css">
+<style>
+  body{padding:16px max(14px,env(safe-area-inset-left)) 60px;max-width:980px;margin:0 auto}
+  .topo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .topo h1{margin:0;font-family:var(--fd);font-size:24px;flex:1}
+  .abas{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 14px}
+  .abas button{flex:1;min-width:110px}
+  .lista{display:flex;flex-direction:column;gap:10px}
+  .cli{padding:14px;display:flex;flex-direction:column;gap:8px}
+  .cli .l1{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+  .cli h3{margin:0;font-size:17px}
+  .cli small{color:var(--muted)}
+  .sist{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--line,#333);text-transform:uppercase;letter-spacing:.04em}
+  .acoes{display:flex;gap:6px;flex-wrap:wrap}
+  .form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+  .form .campo{flex:1;min-width:140px}
+  .chave{font-family:ui-monospace,Consolas,monospace;font-size:13px;word-break:break-all;background:rgba(127,127,127,.12);padding:10px;border-radius:8px;user-select:all}
+  .caixa-login{max-width:380px;margin:40px auto;padding:24px;display:flex;flex-direction:column;gap:12px}
+  textarea{width:100%;font-family:ui-monospace,Consolas,monospace}
+  .busca{flex:1;min-width:180px}
+</style>
+</head>
+<body>
+<div id="raiz"><p style="color:var(--muted)">Carregando…</p></div>
+<div id="toast" class="toast" hidden role="status"></div>
+<script src="../config.js"></script>
+<script type="module">
+import { abrirBanco } from "../banco.js";
+
+/* =====================================================================
+   MESTRE LICENÇAS · todos os clientes e as licenças dos sistemas do Caio
+   - Mestre Espetinho: renova a licença na nuvem (chega sozinha nos celulares)
+   - Mestre Gastrobar: gera a chave para o código da máquina do notebook
+     A chave secreta do gerador fica SÓ neste aparelho (nunca vai para a nuvem).
+   ===================================================================== */
+const DIA = 86400000;
+const BASE_GB = Date.UTC(2024, 0, 1);
+const PUBLICA_GB = "3d5ff92214efd73ebf6d8b7675490e5dad0d9410db5081aae185e93d0d85a636";
+const LS_CHAVE = "mestre_licencas_segredo_gb";
+const ALFA = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const dataBR = t => t ? new Date(t).toLocaleDateString("pt-BR") : "—";
+const isoDia = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") };
+const fimDoDia = iso => new Date(iso + "T23:59:59").getTime();
+const num = v => +String(v ?? "").replace(/\./g, "").replace(",", ".") || 0;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const raiz = document.getElementById("raiz");
+function toast(m) { const t = document.getElementById("toast"); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3200) }
+const lerLS = k => { try { return localStorage.getItem(k) } catch (e) { return null } };
+const gravarLS = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) { } };
+
+/* ---------- assinatura das chaves do Gastrobar ---------- */
+const hexDe = u8 => [...u8].map(b => b.toString(16).padStart(2, "0")).join("");
+const deHex = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
+const b64url = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+function b32(buf) {
+  let bits = 0, val = 0, s = "";
+  for (const b of buf) { val = ((val << 8) | b) & 0xffff; bits += 8; while (bits >= 5) { s += ALFA[(val >>> (bits - 5)) & 31]; bits -= 5 } }
+  if (bits > 0) s += ALFA[(val << (5 - bits)) & 31];
+  return s;
+}
+const PKCS8_ED = "302e020100300506032b657004220420";
+async function tentarSemente(hex32) {
+  try {
+    const k = await crypto.subtle.importKey("pkcs8", deHex(PKCS8_ED + hex32), { name: "Ed25519" }, true, ["sign"]);
+    const j = await crypto.subtle.exportKey("jwk", k);
+    return hexDe(b64url(j.x)) === PUBLICA_GB ? k : null;
+  } catch (e) { return null }
+}
+/* acha a chave secreta em qualquer texto: a chave pura, o arquivo do gerador, PEM... */
+async function acharSegredo(txt) {
+  if (!crypto.subtle || !crypto.subtle.importKey) throw new Error("Este navegador não consegue gerar chaves. Atualize o Chrome.");
+  const cands = new Set();
+  const t = String(txt || "");
+  for (const m of t.matchAll(/[0-9a-fA-F]{64,}/g)) { const h = m[0].toLowerCase(); for (let i = 0; i + 64 <= h.length; i += 2) cands.add(h.slice(i, i + 64)) }
+  for (const m of t.matchAll(/[A-Za-z0-9+/_-]{40,}={0,2}/g)) {
+    try { const raw = b64url(m[0]); const h = hexDe(raw); if (raw.length === 32) cands.add(h); else if (raw.length === 64) cands.add(h.slice(0, 64)); else if (h.includes("04220420")) cands.add(h.slice(h.indexOf("04220420") + 8, h.indexOf("04220420") + 72)) } catch (e) { }
+  }
+  for (const m of t.matchAll(/\[\s*(\d{1,3}\s*,\s*){31,}\d{1,3}\s*\]/g)) { const a = JSON.parse(m[0]); if (a.length >= 32) cands.add(hexDe(new Uint8Array(a.slice(0, 32)))) }
+  for (const c of cands) { if (c.length !== 64) continue; const k = await tentarSemente(c); if (k) return c }
+  return null;
+}
+let segredoKey = null;
+async function carregarSegredo() { const s = lerLS(LS_CHAVE); segredoKey = s ? await tentarSemente(s) : null; return segredoKey }
+async function gerarChaveGB(codigo, fimISO) {
+  if (!segredoKey) throw new Error("Coloque a chave secreta do gerador neste aparelho primeiro (aba Ajustes).");
+  const [y, m, d] = fimISO.split("-").map(Number);
+  const dias = Math.round((Date.UTC(y, m - 1, d) - BASE_GB) / DIA);
+  const msg = new TextEncoder().encode("MESTRE-GASTROBAR|" + codigo + "|" + fimISO);
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, segredoKey, msg));
+  const buf = new Uint8Array(66); buf[0] = dias >> 8; buf[1] = dias & 255; buf.set(sig, 2);
+  return b32(buf).match(/.{1,5}/g).join("-");
+}
+const normCodigo = c => String(c || "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1").replace(/^(.{5})(.{5})$/, "$1-$2");
+
+/* ---------- estado ---------- */
+const S = { banco: null, usuario: null, lojas: [], gb: [], aba: "clientes", filtro: "", sist: "todos", form: null, abre: null, ultimaChave: null, carregando: true };
+const M = window.MESTRE || {};
+const VALOR = () => (M.suporte && M.suporte.valor) || 300;
+
+async function carregar() {
+  S.carregando = true; desenhar();
+  try {
+    const [lojas, gb] = await Promise.all([S.banco.listarLojas().catch(e => { S.erroLojas = e; return [] }), S.banco.lerColecao("mestreLicencas")]);
+    S.lojas = lojas.filter(l => l.id !== S.usuario.uid && l.licenca); S.gb = gb;
+  } catch (e) { toast("Não consegui carregar: " + (e.code || e.message)) }
+  S.carregando = false; desenhar();
+}
+
+/* ---------- telas ---------- */
+function telaLogin(erro = "") {
+  raiz.innerHTML = `<form class="cartao caixa-login" id="f"><h2 style="margin:0">Mestre Licenças</h2>
+    <p style="margin:0;color:var(--muted)">Entre com o seu e-mail de administrador.</p>
+    <label class="campo">E-mail<input id="em" type="email" value="${esc(M.admin || "")}" autocomplete="username"></label>
+    <label class="campo">Senha<input id="se" type="password" autocomplete="current-password"></label>
+    ${erro ? `<div class="aviso perigo" style="margin:0"><span>${esc(erro)}</span></div>` : ""}
+    <button class="btn ouro">Entrar</button></form>`;
+  document.getElementById("f").onsubmit = async e => {
+    e.preventDefault();
+    try { await S.banco.entrar(document.getElementById("em").value.trim(), document.getElementById("se").value) }
+    catch (er) { telaLogin("E-mail ou senha incorretos.") }
+  };
+}
+
+function vencInfo(fim) {
+  const agora = Date.now(); const dias = Math.ceil((fim - agora) / DIA);
+  if (!fim) return `<span class="pill zero">Sem licença</span>`;
+  return `<span class="pill ${fim < agora ? "zero" : dias <= 5 ? "baixo" : "ok"}">${fim < agora ? "Vencida em " + dataBR(fim) : "Até " + dataBR(fim)}</span> <small>${fim < agora ? "" : dias + " dia(s)"}</small>`;
+}
+function todos() {
+  const a = S.lojas.map(l => ({ tipo: "espetinho", id: l.id, nome: l.config?.nome || "(sem nome)", sub: l.email || "", fim: l.licenca?.fim || 0, plano: l.licenca?.plano, preco: l.licenca?.preco, inicio: l.licenca?.inicio, criadaEm: l.criadaEm }));
+  const b = S.gb.map(g => ({ tipo: "gastrobar", id: g.id, nome: g.nome || "(sem nome)", sub: [g.telefone, g.codigo ? "máquina " + g.codigo : ""].filter(Boolean).join(" · "), fim: g.fim || 0, preco: g.valor, g }));
+  const f = S.filtro.toLowerCase();
+  return [...a, ...b].filter(c => (S.sist === "todos" || c.tipo === S.sist) && (!f || (c.nome + " " + c.sub + " " + c.id).toLowerCase().includes(f))).sort((x, y) => x.fim - y.fim);
+}
+
+function cartaoCliente(c) {
+  const aberto = S.abre === c.tipo + ":" + c.id;
+  const sist = c.tipo === "espetinho" ? "Mestre Espetinho" : "Mestre Gastrobar";
+  let acoes = "", extra = "";
+  if (c.tipo === "espetinho") {
+    acoes = `<button class="btn ouro peq" data-esp="${c.id}" data-d="30">+30 dias</button><button class="btn peq" data-esp="${c.id}" data-d="7">+7 dias</button><button class="btn peq" data-abre="${c.tipo}:${c.id}">De… até…</button><button class="btn limpo peq" data-esp="${c.id}" data-d="0">Bloquear</button>`;
+    if (aberto) extra = `<div class="form">
+      <label class="campo">De<input type="date" id="dt-de" value="${isoDia(c.inicio || c.criadaEm || Date.now())}"></label>
+      <label class="campo">Até<input type="date" id="dt-ate" value="${isoDia(Math.max(Date.now(), c.fim) + 30 * DIA)}"></label>
+      <label class="campo">Plano<select id="dt-plano"><option value="mensal">Mensal (pago)</option><option value="teste">Teste (grátis)</option></select></label>
+      <label class="campo">Valor (R$)<input id="dt-valor" inputmode="decimal" value="${esc(c.preco || VALOR())}"></label>
+      <button class="btn ouro" data-espsalvar="${c.id}">Salvar período</button></div>`;
+  } else {
+    acoes = `<button class="btn ouro peq" data-gb="${c.id}" data-d="30">Chave +30 dias</button><button class="btn peq" data-abre="${c.tipo}:${c.id}">Escolher data</button><button class="btn limpo peq" data-gbedit="${c.id}">Editar</button>`;
+    if (aberto) extra = `<div class="form">
+      <label class="campo">Vale até<input type="date" id="gb-ate" value="${isoDia(Math.max(Date.now(), c.fim) + 30 * DIA)}"></label>
+      <label class="campo">Valor (R$)<input id="gb-valor" inputmode="decimal" value="${esc(c.preco || VALOR())}"></label>
+      <button class="btn ouro" data-gbdata="${c.id}">Gerar chave</button></div>`;
+    if (S.ultimaChave && S.ultimaChave.id === c.id) extra += `<div><p style="margin:4px 0"><b>Chave até ${dataBR(fimDoDia(S.ultimaChave.ate))}</b> · no notebook: Ajustes › Licença › colar e Ativar</p>
+      <div class="chave" id="chv">${esc(S.ultimaChave.chave)}</div>
+      <div class="acoes" style="margin-top:8px"><button class="btn ouro peq" data-copiar="1">Copiar chave</button>${c.g.telefone ? `<button class="btn peq" data-zap="${c.id}">Mandar no WhatsApp</button>` : ""}</div></div>`;
+  }
+  return `<section class="cartao cli"><div class="l1"><div><h3>${esc(c.nome)}</h3><small>${esc(c.sub)}</small></div><span class="sist">${sist}</span></div>
+    <div>${vencInfo(c.fim)} ${c.preco ? `<small>· R$ ${esc(c.preco)}/mês</small>` : ""} ${c.tipo === "espetinho" ? `<small>· código ${esc(c.id.slice(0, 8).toUpperCase())}${c.plano === "teste" ? " · teste" : ""}</small>` : ""}</div>
+    <div class="acoes">${acoes}</div>${extra}</section>`;
+}
+
+function formGB() {
+  const f = S.form;
+  return `<section class="cartao cli"><h3>${f.id ? "Editar cliente" : "Novo cliente do Mestre Gastrobar"}</h3>
+    <div class="form">
+      <label class="campo">Nome do comércio<input id="f-nome" value="${esc(f.nome || "")}" placeholder="Ex.: Cantinho da Bombom"></label>
+      <label class="campo">WhatsApp<input id="f-tel" inputmode="tel" value="${esc(f.telefone || "")}" placeholder="(63) 9...."></label>
+      <label class="campo">Código da máquina<input id="f-cod" value="${esc(f.codigo || "")}" placeholder="XXXXX-XXXXX" style="text-transform:uppercase"></label>
+      <label class="campo">Mensalidade (R$)<input id="f-valor" inputmode="decimal" value="${esc(f.valor || VALOR())}"></label>
+    </div>
+    <small>O código da máquina aparece no notebook do cliente em Ajustes › Licença.</small>
+    <div class="acoes"><button class="btn ouro" id="f-salvar">Salvar</button><button class="btn limpo" id="f-cancelar">Cancelar</button>${f.id ? `<button class="btn limpo" id="f-apagar" style="margin-left:auto">Apagar cliente</button>` : ""}</div></section>`;
+}
+
+function telaAjustes() {
+  const tem = !!segredoKey;
+  return `<section class="cartao cli"><h3>Chave secreta do Gastrobar</h3>
+    ${tem ? `<div class="aviso" style="margin:0"><span>Este aparelho já gera chaves do Mestre Gastrobar.</span></div>
+      <div class="acoes"><button class="btn limpo" id="seg-tirar">Tirar a chave deste aparelho</button></div>`
+    : `<p style="margin:0">Para gerar chaves do Gastrobar, este aparelho precisa da chave secreta do seu Gerador de Licenças. Ela fica <b>só neste aparelho</b> e nunca vai para a internet. Faça isso uma vez no computador e uma vez no celular.</p>
+      <p style="margin:0"><b>Jeito fácil:</b> escolha o arquivo do gerador (na pasta <i>Downloads › Gerador de Licencas - SO DO CAIO</i>). Eu procuro a chave dentro dele.</p>
+      <input type="file" id="seg-arq" multiple>
+      <p style="margin:0">Ou cole a chave secreta aqui:</p>
+      <textarea id="seg-txt" rows="3" placeholder="Cole aqui"></textarea>
+      <div class="acoes"><button class="btn ouro" id="seg-ok">Guardar neste aparelho</button></div>`}
+  </section>
+  <section class="cartao cli"><h3>Conta</h3><p style="margin:0">${esc(S.usuario?.email || "")}</p>
+    <div class="acoes"><button class="btn limpo" id="sair">Sair</button></div></section>`;
+}
+
+function desenhar() {
+  if (!S.usuario) return;
+  const lista = todos(); const agora = Date.now();
+  const venc = lista.filter(c => c.fim && c.fim < agora).length, perto = lista.filter(c => c.fim >= agora && c.fim - agora <= 5 * DIA).length;
+  const ativos = [...S.lojas.map(l => l.licenca?.fim || 0), ...S.gb.map(g => g.fim || 0)].filter(f => f > agora).length;
+  raiz.innerHTML = `<div class="topo"><h1>Mestre Licenças</h1><button class="btn peq" id="rec">Atualizar</button></div>
+  <div class="abas"><button class="btn ${S.aba === "clientes" ? "ouro" : ""}" data-aba="clientes">Clientes</button><button class="btn ${S.aba === "ajustes" ? "ouro" : ""}" data-aba="ajustes">Ajustes${segredoKey ? "" : " ·  !"}</button></div>
+  ${S.aba === "ajustes" ? telaAjustes() : `
+  ${S.erroLojas ? `<div class="aviso amarelo"><span>Não consegui ler os clientes do Mestre Espetinho (${esc(S.erroLojas.code || "sem permissão")}). Confira se o seu e-mail está verificado.</span></div>` : ""}
+  <div class="resumo"><span class="chip"><b>${S.lojas.length + S.gb.length}</b> clientes</span><span class="chip"><b>${ativos}</b> em dia</span><span class="chip"><b>${perto}</b> vencendo</span><span class="chip"><b>${venc}</b> vencidos</span></div>
+  <div class="form" style="margin-bottom:12px"><input class="inp busca" id="filtro" placeholder="Buscar cliente" value="${esc(S.filtro)}">
+    <select class="inp" id="sist" style="width:auto"><option value="todos">Todos os sistemas</option><option value="espetinho" ${S.sist === "espetinho" ? "selected" : ""}>Mestre Espetinho</option><option value="gastrobar" ${S.sist === "gastrobar" ? "selected" : ""}>Mestre Gastrobar</option></select>
+    <button class="btn ouro" id="novo">+ Cliente Gastrobar</button></div>
+  ${S.form ? formGB() : ""}
+  <div class="lista">${S.carregando ? `<p style="color:var(--muted)">Carregando clientes…</p>` : lista.map(cartaoCliente).join("") || `<div class="vazio">Nenhum cliente encontrado.</div>`}</div>
+  <p style="color:var(--muted);font-size:13px">Mestre Espetinho: a renovação chega sozinha em todos os celulares do cliente. Mestre Gastrobar: mande a chave para o cliente colar no notebook (funciona sem internet).</p>`}`;
+  ligar();
+}
+
+/* ---------- ações ---------- */
+async function salvarGB(id, dados) { await S.banco.aplicar([{ op: "set", p: "mestreLicencas/" + id, d: dados }]) }
+async function gerarGB(id, ateISO, valor) {
+  const g = S.gb.find(x => x.id === id); if (!g) return;
+  if (!g.codigo) { toast("Coloque o código da máquina do cliente (Editar)."); return }
+  try {
+    const chave = await gerarChaveGB(g.codigo, ateISO);
+    const fim = fimDoDia(ateISO);
+    const hist = [...(g.historico || []), { ate: ateISO, valor, em: Date.now() }].slice(-60);
+    await salvarGB(id, { fim, chave, valor, historico: hist });
+    Object.assign(g, { fim, chave, valor, historico: hist });
+    S.ultimaChave = { id, chave, ate: ateISO }; S.abre = null; desenhar(); toast("Chave gerada até " + dataBR(fim));
+  } catch (e) { toast(e.message || "Não foi possível gerar") }
+}
+function ligar() {
+  const $ = id => document.getElementById(id);
+  raiz.querySelectorAll("[data-aba]").forEach(b => b.onclick = () => { S.aba = b.dataset.aba; desenhar() });
+  $("rec")?.addEventListener("click", carregar);
+  $("sair")?.addEventListener("click", () => S.banco.sair());
+  const fl = $("filtro"); if (fl) fl.oninput = e => { S.filtro = e.target.value; const p = e.target.selectionStart; desenhar(); const i = $("filtro"); i.focus(); i.setSelectionRange(p, p) };
+  $("sist")?.addEventListener("change", e => { S.sist = e.target.value; desenhar() });
+  $("novo")?.addEventListener("click", () => { S.form = {}; desenhar(); $("f-nome")?.focus() });
+  $("f-cancelar")?.addEventListener("click", () => { S.form = null; desenhar() });
+  $("f-apagar")?.addEventListener("click", async () => {
+    if (!confirm("Apagar este cliente da lista? A licença que já está no notebook dele continua valendo até o fim.")) return;
+    await S.banco.aplicar([{ op: "delete", p: "mestreLicencas/" + S.form.id }]); S.gb = S.gb.filter(g => g.id !== S.form.id); S.form = null; desenhar();
+  });
+  $("f-salvar")?.addEventListener("click", async () => {
+    const nome = $("f-nome").value.trim(); if (!nome) { toast("Coloque o nome do comércio."); return }
+    const cod = normCodigo($("f-cod").value);
+    if (cod && !/^[0-9A-Z]{5}-[0-9A-Z]{5}$/.test(cod)) { toast("O código da máquina tem 10 letras/números (XXXXX-XXXXX)."); return }
+    const id = S.form.id || uid();
+    const d = { sistema: "gastrobar", nome, telefone: $("f-tel").value.trim(), codigo: cod, valor: num($("f-valor").value) || VALOR(), ...(S.form.id ? {} : { criadoEm: Date.now(), fim: 0 }) };
+    try { await salvarGB(id, d); const ex = S.gb.find(g => g.id === id); ex ? Object.assign(ex, d) : S.gb.push({ id, ...d }); S.form = null; desenhar(); toast("Cliente salvo") }
+    catch (e) { toast("Não foi possível salvar: " + (e.code || e.message)) }
+  });
+  raiz.querySelectorAll("[data-abre]").forEach(b => b.onclick = () => { S.abre = S.abre === b.dataset.abre ? null : b.dataset.abre; desenhar() });
+  raiz.querySelectorAll("[data-gbedit]").forEach(b => b.onclick = () => { S.form = { ...S.gb.find(g => g.id === b.dataset.gbedit) }; desenhar(); window.scrollTo(0, 0) });
+  raiz.querySelectorAll("[data-gb]").forEach(b => b.onclick = () => {
+    const g = S.gb.find(x => x.id === b.dataset.gb); const base = Math.max(Date.now(), g.fim || 0);
+    gerarGB(g.id, isoDia(base + 30 * DIA), g.valor || VALOR());
+  });
+  raiz.querySelectorAll("[data-gbdata]").forEach(b => b.onclick = () => { const a = $("gb-ate").value; if (!a) { toast("Escolha a data."); return } gerarGB(b.dataset.gbdata, a, num($("gb-valor").value)) });
+  raiz.querySelectorAll("[data-copiar]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(S.ultimaChave.chave); toast("Chave copiada") } catch (e) { const r = document.createRange(); r.selectNodeContents($("chv")); getSelection().removeAllRanges(); getSelection().addRange(r); toast("Toque e segure para copiar") } });
+  raiz.querySelectorAll("[data-zap]").forEach(b => b.onclick = () => {
+    const g = S.gb.find(x => x.id === b.dataset.zap); const tel = String(g.telefone || "").replace(/\D/g, "");
+    const txt = `Olá! Aqui está a licença do Mestre Gastrobar, válida até ${dataBR(fimDoDia(S.ultimaChave.ate))}.\n\nNo notebook, abra Ajustes › Licença, cole a chave abaixo e toque em Ativar licença:\n\n${S.ultimaChave.chave}`;
+    window.open("https://wa.me/" + (tel.length <= 11 ? "55" + tel : tel) + "?text=" + encodeURIComponent(txt), "_blank");
+  });
+  // Mestre Espetinho
+  raiz.querySelectorAll("[data-esp]").forEach(b => b.onclick = async () => {
+    const l = S.lojas.find(x => x.id === b.dataset.esp); const d = +b.dataset.d;
+    const base = Math.max(Date.now(), l.licenca?.fim || 0);
+    const fim = d ? new Date(new Date(base + d * DIA).setHours(23, 59, 59, 0)).getTime() : Date.now() - 4 * DIA;
+    if (!d && !confirm(`Bloquear ${l.config?.nome || l.email}? Os celulares param de lançar pedidos.`)) return;
+    let preco = l.licenca?.preco || 0;
+    if (d === 30) { const v = prompt("Valor da mensalidade (R$):", preco || VALOR()); if (v === null) return; preco = num(v) }
+    try { await S.banco.renovar(l.id, fim, preco); toast(d ? `Renovado até ${dataBR(fim)}` : "Conta bloqueada"); carregar() }
+    catch (e) { toast("Não foi possível: " + (e.code || e.message)) }
+  });
+  raiz.querySelectorAll("[data-espsalvar]").forEach(b => b.onclick = async () => {
+    const de = $("dt-de").value, ate = $("dt-ate").value;
+    if (!de || !ate) { toast("Escolha as duas datas."); return }
+    const inicio = new Date(de + "T00:00:00").getTime(), fim = fimDoDia(ate);
+    if (fim < inicio) { toast("A data final é antes da inicial."); return }
+    try { await S.banco.renovar(b.dataset.espsalvar, fim, num($("dt-valor").value), { inicio, plano: $("dt-plano").value === "teste" ? "teste" : "mensal" }); S.abre = null; toast(`Liberado de ${dataBR(inicio)} até ${dataBR(fim)}`); carregar() }
+    catch (e) { toast("Não foi possível: " + (e.code || e.message)) }
+  });
+  // chave secreta
+  $("seg-tirar")?.addEventListener("click", () => { if (!confirm("Tirar a chave secreta deste aparelho? Ele para de gerar chaves do Gastrobar.")) return; gravarLS(LS_CHAVE, null); segredoKey = null; desenhar() });
+  $("seg-ok")?.addEventListener("click", async () => {
+    let txt = $("seg-txt").value;
+    for (const f of $("seg-arq").files || []) { try { txt += "\n" + await f.text() } catch (e) { } }
+    if (!txt.trim()) { toast("Escolha o arquivo do gerador ou cole a chave."); return }
+    try {
+      const s = await acharSegredo(txt);
+      if (!s) { toast("Não achei a chave secreta certa aí. Tente outro arquivo da pasta do gerador."); return }
+      gravarLS(LS_CHAVE, s); await carregarSegredo(); S.aba = "clientes"; desenhar(); toast("Pronto! Este aparelho já gera chaves do Gastrobar.");
+    } catch (e) { toast(e.message) }
+  });
+  $("seg-arq")?.addEventListener("change", () => $("seg-ok").click());
+}
+
+(async () => {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => { });
+  await carregarSegredo();
+  if (!M.firebase) { raiz.innerHTML = `<div class="aviso amarelo"><span>Falta a configuração do Firebase.</span></div>`; return }
+  S.banco = await abrirBanco();
+  S.banco.aoMudarUsuario(u => {
+    S.usuario = u;
+    if (!u) return telaLogin();
+    if ((u.email || "").toLowerCase() !== (M.admin || "").toLowerCase()) { raiz.innerHTML = `<div class="aviso perigo"><span>Esta conta (${esc(u.email)}) não é a de administrador.</span></div><button class="btn" id="sair">Sair</button>`; document.getElementById("sair").onclick = () => S.banco.sair(); return }
+    carregar();
+  });
+})();
+</script>
+</body>
+</html>
