@@ -273,22 +273,91 @@ function fecharConta() {
   let k = contaDe(c, cl);
   if (k.restante > 0 && cl.forma) { addPagamento(); k = contaDe(c, cl) }
   if (k.restante > 0) { toast("Falta receber " + brl(k.restante)); render(); return }
+  const nomeTrocoHaver = cl.trocoHaver && k.troco > 0 ? String(c.cliente || cl.hvNome || "").trim() : "";
+  if (cl.trocoHaver && k.troco > 0 && !nomeTrocoHaver) { toast("Digite o nome do cliente para guardar o haver."); return }
+  for (const p of cl.pags) if (p.haver && saldoHaver(p.haver) + 0.004 < p.valor) { toast("O haver desse cliente não tem esse saldo. Confira."); return }
   // quanto ficou em cada forma (o troco sai do dinheiro)
   let falta = k.total; const pagamentos = [];
-  for (const p of cl.pags) { const v = cent(Math.min(p.valor, falta)); falta = cent(falta - v); if (v > 0 || !pagamentos.length) pagamentos.push({ forma: p.forma, valor: v }) }
+  for (const p of cl.pags) { const v = cent(Math.min(p.valor, falta)); falta = cent(falta - v); if (v > 0 || !pagamentos.length) pagamentos.push({ forma: p.forma, valor: v, ...(p.haver ? { haver: p.haver } : {}) }) }
   const { tipo, n } = baseComanda(key);
   const reg = {
     tipo, n, cliente: c.cliente || "", itens: itensDe(c).map(i => ({ pid: i.pid, nome: i.nome, preco: i.preco, un: i.un || "un", qtd: i.qtd, t: i.t, ...(i.obs ? { obs: i.obs } : {}), ...(i.por ? { por: i.por } : {}), ...(i.s ? { s: i.s } : {}) })),
     subtotal: k.subtotal, desconto: k.desconto, taxa: k.taxa, taxaPct: k.taxa ? k.pct : 0, couvert: k.couvert, pessoas: k.pessoas, total: k.total,
-    pagamentos, pagamento: [...new Set(pagamentos.map(p => p.forma))].join(" + "), recebido: k.pago, troco: k.troco,
+    pagamentos, pagamento: [...new Set(pagamentos.map(p => p.forma))].join(" + "), recebido: k.pago, troco: nomeTrocoHaver ? 0 : k.troco, ...(nomeTrocoHaver ? { trocoHaver: k.troco, haverDe: nomeTrocoHaver } : {}),
     abertaEm: c.abertaEm || Date.now(), fechadaEm: Date.now(), dia: hoje(), caixa: S.nome || "", abriu: c.abriu || "",
   };
   const id = uid();
-  gravar([{ op: "set", p: "fechadas/" + id, d: reg }, { op: "delete", p: "abertas/" + key }]);
+  const onde = nomeTipo(tipo) + " " + n;
+  const opsHv = [...cl.pags.filter(p => p.haver).flatMap(p => { const h = listaHaver().find(x => x.k === p.haver); return opsHaver(h ? h.nome : p.haver, -p.valor, "usou", { onde, conta: id }) }),
+    ...(nomeTrocoHaver ? [...opsHaver(nomeTrocoHaver, k.troco, "deixou", { forma: "Dinheiro", onde, conta: id }), caixaMovHaver("reforco", k.troco, "Troco deixado como haver por " + nomeTrocoHaver)] : [])];
+  gravar([{ op: "set", p: "fechadas/" + id, d: reg }, { op: "delete", p: "abertas/" + key }, ...opsHv]);
   fecharPainel();
   S.ultimo = { id, ...reg };
   toast(nomeTipo(tipo) + " " + n + " fechada · " + brl(k.total)); render();
 }
+
+/* ---------- haver (crédito que o cliente deixa para a próxima vez) ---------- */
+const chaveHaver = nome => String(nome || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9 ]/g, "").replace(/\s+/g, " ").trim().toLowerCase().replace(/ /g, "_").slice(0, 40);
+const listaHaver = () => Object.entries(S.haver || {}).map(([k, h]) => ({ k, nome: h && h.nome || k, saldo: cent(+(h && h.saldo) || 0), t: h && h.t || 0 })).filter(h => h.saldo > 0.004).sort((a, b) => a.nome.localeCompare(b.nome));
+const saldoHaver = k => cent(+((S.haver || {})[k] && S.haver[k].saldo) || 0);
+function opsHaver(nome, valor, tipo, extra = {}) {
+  const k = chaveHaver(nome); if (!k || !valor) return [];
+  return [{ op: "set", p: "dados/haver", d: { [k]: { nome: String(nome).trim().slice(0, 40), saldo: INC(cent(valor)), t: Date.now() } } },
+    { op: "set", p: "havermov/" + uid(), d: { t: Date.now(), dia: hoje(), cliente: String(nome).trim().slice(0, 40), chave: k, valor: cent(valor), tipo, por: S.nome || "", ...extra } }];
+}
+const caixaMovHaver = (tipo, valor, motivo) => ({ op: "set", p: "caixamov/" + uid(), d: { t: Date.now(), dia: hoje(), tipo, valor: cent(valor), motivo: motivo.slice(0, 80), por: S.nome || "", turno: S.turno && S.turno.abertoEm || 0 } });
+function salvarHaverNovo() {
+  const f = S.haverForm; if (!f) return;
+  const nome = String(f.nome || "").replace(/\s+/g, " ").trim(); const v = num(f.valor);
+  if (!nome) { toast("Digite o nome do cliente."); return }
+  if (!(v > 0)) { toast("Digite o valor do haver."); return }
+  const forma = FORMAS.includes(f.forma) ? f.forma : "Dinheiro";
+  gravar([...opsHaver(nome, v, "deixou", { forma }), ...(forma === "Dinheiro" ? [caixaMovHaver("reforco", v, "Haver deixado por " + nome)] : [])], `Haver de ${brl(v)} para ${nome}`);
+  S.haverForm = null; render();
+}
+function devolverHaver(k) {
+  const h = listaHaver().find(x => x.k === k); if (!h) return;
+  if (!confirm(`Devolver ${brl(h.saldo)} em dinheiro para ${h.nome}? O valor sai da gaveta e o haver zera.`)) return;
+  gravar([...opsHaver(h.nome, -h.saldo, "devolveu", { forma: "Dinheiro" }), caixaMovHaver("sangria", h.saldo, "Devolução do haver de " + h.nome)], `Haver de ${h.nome} devolvido`);
+}
+function blocoHaver() {
+  const L = listaHaver(); const tot = cent(L.reduce((s, h) => s + h.saldo, 0)); const f = S.haverForm;
+  const nomesConhecidos = [...new Set([...L.map(h => h.nome), ...Object.values(S.abertas).map(c => c.cliente).filter(Boolean)])];
+  return `<div class="secao"><h2>Haver dos clientes</h2><span>${L.length ? `${L.length} cliente(s) · ${brl(tot)} guardado` : "crédito que o cliente deixa para usar depois"}</span></div>
+  ${f ? `<div class="cartao perda-form"><h3>Novo haver</h3><div class="perda-campos">
+      <label class="campo">Cliente<input id="hvNome" list="listaHvNomes" value="${esc(f.nome || "")}" maxlength="40" placeholder="Nome do cliente" autocomplete="off"></label>
+      <datalist id="listaHvNomes">${nomesConhecidos.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
+      <label class="campo">Valor (R$)<input id="hvValor" inputmode="decimal" value="${esc(f.valor || "")}" placeholder="0,00"></label>
+      <label class="campo">Pagou com<select id="hvForma">${FORMAS.map(x => `<option ${f.forma === x ? "selected" : ""}>${x}</option>`).join("")}</select></label></div>
+      <p class="mini">Em dinheiro, o valor entra na gaveta (conta como reforço). O haver fica guardado no nome do cliente e aparece no fechamento da conta dele.</p>
+      <div class="linha"><button class="btn limpo" data-act="hvCancelar">Cancelar</button><button class="btn ouro" data-act="hvSalvar">Guardar haver</button></div></div>`
+    : `<div class="linha" style="margin-bottom:12px"><button class="btn ouro" data-act="hvNovo">+ Novo haver</button></div>`}
+  ${L.length ? `<div class="cartao tabela"><table><thead><tr><th>Cliente</th><th class="r">Saldo</th><th>Desde</th><th></th></tr></thead><tbody>
+    ${L.map(h => `<tr><td><b>${esc(h.nome)}</b></td><td class="r num"><b>${brl(h.saldo)}</b></td><td class="num">${h.t ? new Date(h.t).toLocaleDateString("pt-BR") : ""}</td>
+      <td class="r"><button class="btn limpo peq" data-act="hvDevolver" data-k="${esc(h.k)}">Devolver em dinheiro</button></td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="vazio">Nenhum cliente com haver.</div>`}`;
+}
+/* no fechamento: usar o haver do cliente e deixar o troco como haver */
+function blocoHaverConta(c, cl, k) {
+  const L = listaHaver(); let h = "";
+  if (k.restante > 0 && L.length) {
+    const kc = chaveHaver(c.cliente); const usados = Object.fromEntries((cl.pags || []).filter(p => p.haver).map(p => [p.haver, p.valor]));
+    const disp = L.map(x => ({ ...x, livre: cent(x.saldo - (usados[x.k] || 0)) })).filter(x => x.livre > 0);
+    if (disp.length) {
+      const sel = cl.hvCli && disp.some(x => x.k === cl.hvCli) ? cl.hvCli : disp.some(x => x.k === kc) ? kc : "";
+      const x = disp.find(y => y.k === sel);
+      h += `<div class="haver-conta"><span>Haver</span><select id="hvCliConta"><option value="">Usar haver de…</option>${disp.map(y => `<option value="${esc(y.k)}" ${y.k === sel ? "selected" : ""}>${esc(y.nome)} · ${brl(y.livre)}</option>`).join("")}</select>
+        ${x ? `<button class="btn peq ouro" data-act="hvUsar" data-k="${esc(x.k)}">Usar ${brl(Math.min(x.livre, k.restante))}</button>` : ""}</div>`;
+    }
+  }
+  const trocoAgora = k.restante > 0 && cl.forma === "Dinheiro" && num(cl.valor) > k.restante ? cent(num(cl.valor) - k.restante) : k.troco;
+  if (trocoAgora > 0) {
+    h += `<label class="ck haver-troco"><input type="checkbox" id="hvTroco" ${cl.trocoHaver ? "checked" : ""}> Deixar o troco (${brl(trocoAgora)}) como haver</label>
+      ${cl.trocoHaver && !c.cliente ? `<input id="hvTrocoNome" class="inp" value="${esc(cl.hvNome || "")}" maxlength="40" placeholder="Nome do cliente para o haver" list="listaHvConta"><datalist id="listaHvConta">${L.map(y => `<option value="${esc(y.nome)}">`).join("")}</datalist>` : cl.trocoHaver ? `<p class="mini">Fica no nome de <b>${esc(c.cliente)}</b>.</p>` : ""}`;
+  }
+  return h;
+}
+
 /* consumo dos funcionários: baixa o estoque, mas não entra no caixa */
 function registrarConsumo(key) {
   const c = S.abertas[key]; if (!c || !itensDe(c).length) return;
@@ -497,6 +566,7 @@ function ouvirLoja() {
   desligar.estoque = banco.ouvirDoc("dados/estoque", d => { S.estoque = d || {}; render() });
   desligar.logo = banco.ouvirDoc("dados/logo", d => { S.logo = d && d.img ? d.img : null; marca(); render() });
   desligar.turno = banco.ouvirDoc("dados/turno", d => { S.turno = d; render() });
+  desligar.haver = banco.ouvirDoc("dados/haver", d => { S.haver = d || {}; render() });
   desligar.hoje = banco.ouvirColecao("fechadas", [["dia", "==", hoje()]], lista => { S.fechadasHoje = lista; if (S.dia === hoje()) S.fechadas = lista.slice().sort((a, b) => b.fechadaEm - a.fechadaEm); render() });
   desligar.consumo = banco.ouvirColecao("consumos", [["dia", "==", hoje()]], lista => { S.consumosHoje = lista; render() });
   desligar.cxmov = banco.ouvirColecao("caixamov", [["dia", ">=", somaDias(hoje(), -1)]], lista => { S.caixamovHoje = lista.sort((a, b) => b.t - a.t); render() });
@@ -589,6 +659,8 @@ function imprimir(reg) {
   ${reg.taxa > 0 ? `<tr><td>Serviço (${String(reg.taxaPct).replace(".", ",")}%)</td><td class="r">${brl(reg.taxa)}</td></tr>` : ""}
   ${reg.couvert > 0 ? `<tr><td>Couvert (${reg.pessoas}x)</td><td class="r">${brl(reg.couvert)}</td></tr>` : ""}
   <tr><td><b>TOTAL</b></td><td class="r"><b>${brl(reg.total)}</b></td></tr>
+  ${(reg.pagamentos || []).filter(p => p.haver).map(p => `<tr><td>Pago com haver</td><td class="r">${brl(p.valor)}</td></tr>`).join("")}
+  ${reg.trocoHaver > 0 ? `<tr><td>Troco guardado como haver${reg.haverDe ? " (" + esc(reg.haverDe) + ")" : ""}</td><td class="r">${brl(reg.trocoHaver)}</td></tr>` : ""}
   ${reg.pessoas > 1 ? `<tr><td>Dividido por ${reg.pessoas}</td><td class="r">${brl(reg.total / reg.pessoas)} cada</td></tr>` : ""}
   ${pags.map(p => `<tr><td>${esc(p.forma)}</td><td class="r">${brl(p.valor)}</td></tr>`).join("")}
   ${reg.troco > 0 ? `<tr><td>Troco</td><td class="r">${brl(reg.troco)}</td></tr>` : ""}</table>
@@ -855,6 +927,7 @@ function viewCaixa() {
       return `<div class="kpi cartao"><small>Troco inicial</small><b class="num">${brl(t.fundo || 0)}</b></div><div class="kpi cartao"><small>Deve ter na gaveta agora</small><b class="num">${brl(gaveta)}</b></div>` })() : ""}
     ${S.periodo === "todos" ? `<div class="kpi cartao"><small>Turno do dia</small><b class="num">${brl(somaP("dia"))}</b></div><div class="kpi cartao"><small>Turno da noite</small><b class="num">${brl(somaP("noite"))}</b></div>` : ""}
     ${FORMAS.map(p => `<div class="kpi cartao"><small>${p}</small><b class="num">${brl(res.por[p])}</b><div class="barra"><i style="width:${res.total ? Math.round(res.por[p] / res.total * 100) : 0}%"></i></div></div>`).join("")}
+    ${res.por.Haver > 0 ? `<div class="kpi cartao"><small>Pago com haver</small><b class="num">${brl(res.por.Haver)}</b></div>` : ""}
     <div class="kpi cartao"><small>Atendimentos</small><b class="num">${res.n}</b></div>
     <div class="kpi cartao"><small>Ticket médio</small><b class="num">${brl(res.n ? res.total / res.n : 0)}</b></div>
     ${res.taxa > 0 ? `<div class="kpi cartao"><small>Serviço (garçons)</small><b class="num">${brl(res.taxa)}</b></div>` : ""}
@@ -862,6 +935,7 @@ function viewCaixa() {
     ${res.desconto > 0 ? `<div class="kpi cartao"><small>Descontos dados</small><b class="num">${brl(res.desconto)}</b></div>` : ""}
     ${S.dia === hoje() ? `<div class="kpi cartao"><small>Ainda em aberto</small><b class="num">${brl(aberto)}</b></div>` : ""}
   </div>
+  ${S.dia === hoje() ? blocoHaver() : ""}
   <div class="secao"><h2>Contas fechadas</h2><span>${f.length} ${S.periodo === "todos" ? "no dia" : "no turno"}</span></div>
   ${f.length ? `<div class="cartao tabela"><table><thead><tr><th>Hora</th><th>Comanda</th><th>Itens</th><th>Pagamento</th><th class="r">Total</th><th></th></tr></thead><tbody>
    ${f.map(x => `<tr><td class="num">${hora(x.fechadaEm)}<br><small style="color:var(--muted)">${periodoDe(x)}</small></td><td class="nowrap"><b>${nomeTipo(x.tipo)} ${x.n}</b>${x.cliente ? `<br><small style="color:var(--muted)">${esc(x.cliente)}</small>` : ""}</td>
@@ -1123,8 +1197,9 @@ function rodapeFechar(c) {
   </div>
   <div class="total"><span>Total a pagar</span><b class="num">${brl(k.total)}</b></div>
   <div class="dividir"><span>Pessoas</span><div class="qtd"><button data-act="pesMenos" aria-label="Menos pessoas">−</button><span class="num">${k.pessoas}</span><button data-act="pesMais" aria-label="Mais pessoas">+</button></div>${k.pessoas > 1 ? `<b class="num">${brl(k.total / k.pessoas)} cada</b>` : ""}</div>
-  ${cl.pags.length ? `<div class="pagos">${cl.pags.map((p, i) => `<div><span>${esc(p.forma)}</span><b class="num">${brl(p.valor)}</b><button class="x" data-act="rmPag" data-i="${i}" aria-label="Tirar">×</button></div>`).join("")}
+  ${cl.pags.length ? `<div class="pagos">${cl.pags.map((p, i) => `<div><span>${esc(p.forma)}${p.haver ? ` <small class="tef-tag">${esc(p.nome || "")}</small>` : ""}</span><b class="num">${brl(p.valor)}</b><button class="x" data-act="rmPag" data-i="${i}" aria-label="Tirar">×</button></div>`).join("")}
     <div class="falta"><span>${k.restante > 0 ? "Falta receber" : k.troco > 0 ? "Troco" : "Tudo recebido"}</span><b class="num">${brl(k.restante > 0 ? k.restante : k.troco)}</b></div></div>` : ""}
+  ${blocoHaverConta(c, cl, k)}
   ${k.restante > 0 ? `<div class="pag">${FORMAS.map(p => `<button data-act="pag" data-p="${p}" aria-pressed="${cl.forma === p}">${p}</button>`).join("")}</div>
   ${cl.forma ? `<label class="campo">${cl.forma === "Dinheiro" ? "Valor recebido em dinheiro" : "Valor no " + cl.forma} <small>(deixe vazio para ${brl(k.restante)})</small><input id="pagValor" inputmode="decimal" value="${esc(cl.valor)}" placeholder="${moedaTxt(k.restante)}" autocomplete="off"></label>
     ${cl.forma === "Dinheiro" && num(cl.valor) > k.restante ? `<div class="troco">Troco: <b class="num" style="color:var(--ok);font-size:20px">${brl(num(cl.valor) - k.restante)}</b></div>` : ""}
@@ -1280,6 +1355,12 @@ document.addEventListener("click", async e => {
     case "pesoSet": S.peso.g = b.dataset.g; render(); break;
     case "sabor": lancarSabor(+b.dataset.i); break;
     case "saborCancelar": S.sabor = null; render(); break;
+    case "hvNovo": S.haverForm = { nome: "", valor: "", forma: "Dinheiro" }; render(); document.getElementById("hvNome")?.focus(); break;
+    case "hvCancelar": S.haverForm = null; render(); break;
+    case "hvSalvar": salvarHaverNovo(); break;
+    case "hvDevolver": devolverHaver(b.dataset.k); break;
+    case "hvUsar": { const cl = S.closing; const c = S.abertas[S.open]; if (!cl || !c) break; const kk = contaDe(c, cl); const h = listaHaver().find(x => x.k === b.dataset.k); if (!h) break;
+      const usado = cl.pags.filter(p => p.haver === h.k).reduce((s2, p) => s2 + p.valor, 0); const v = cent(Math.min(h.saldo - usado, kk.restante)); if (v > 0) cl.pags.push({ forma: "Haver", valor: v, haver: h.k, nome: h.nome }); render(); break }
     case "pesoCancelar": S.peso = null; render(); break;
     case "pesoOk": lancarPeso(); break;
     case "conta": { const c = S.abertas[S.open]; if (c) gravar([{ op: "set", p: "abertas/" + S.open, d: { ...baseComanda(S.open), status: c.status === "conta" ? "aberta" : "conta" } }]); break }
@@ -1448,6 +1529,10 @@ document.addEventListener("input", e => {
   else if (t.id === "obsEdit") { S.obsEditVal = t.value }
   else if (t.id === "cliNome") { S.cliForm = t.value }
   else if (t.id === "funcNome") { S.funcForm = t.value }
+  else if (t.id === "hvNome" && S.haverForm) { S.haverForm.nome = t.value }
+  else if (t.id === "hvValor" && S.haverForm) { S.haverForm.valor = t.value }
+  else if (t.id === "hvTroco" && S.closing) { S.closing.trocoHaver = t.checked; render() }
+  else if (t.id === "hvTrocoNome" && S.closing) { S.closing.hvNome = t.value }
   else if (t.id === "estQtd") { S.estForm.v = t.value }
   else if (t.id === "aj-couvertAuto" && S.aj) { S.aj.couvertAuto = t.checked }
   else if (t.id === "aj-happyAtivo" && S.aj) { S.aj.happyAtivo = t.checked }
@@ -1465,6 +1550,8 @@ document.addEventListener("change", e => {
   if ((t.id === "rkDe" || t.id === "rkAte") && t.value) { S.rank[t.id === "rkDe" ? "de" : "ate"] = t.value; if (S.rank.de > S.rank.ate) S.rank.ate = S.rank.de; carregarRanking() }
   if (t.id === "rkBonus" && ehCaixa()) { const v = Math.min(100, Math.max(0, num(t.value) || 0)); gravar([{ op: "set", p: "", d: { config: { bonusPct: v } } }], v ? "Bônus de " + String(v).replace(".", ",") + "% salvo" : "Bônus desligado") }
   if ((t.id === "relDe" || t.id === "relAte") && t.value) { S.rel[t.id === "relDe" ? "de" : "ate"] = t.value; if (S.rel.de > S.rel.ate) S.rel.ate = S.rel.de; carregarRelatorio() }
+  if (t.id === "hvForma" && S.haverForm) S.haverForm.forma = t.value;
+  if (t.id === "hvCliConta" && S.closing) { S.closing.hvCli = t.value; render() }
   if (t.dataset.p != null && S.draft && t.tagName === "SELECT") S.draft[+t.dataset.p][t.dataset.k] = t.value;
 });
 document.addEventListener("submit", e => { if (e.target.id === "formLogin") { e.preventDefault(); enviarLogin() } });
@@ -1513,6 +1600,10 @@ window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); pedido
 document.getElementById("instalar").addEventListener("click", async () => { if (!pedidoInstalar) return; pedidoInstalar.prompt(); await pedidoInstalar.userChoice; pedidoInstalar = null; document.getElementById("instalar").hidden = true });
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("./sw.js").catch(() => { });
 
+/* ---------- sem zoom (iPhone ignora o bloqueio do navegador; aqui trava o gesto de pinça e o toque duplo) ---------- */
+document.addEventListener("gesturestart", e => e.preventDefault(), { passive: false });
+document.addEventListener("touchmove", e => { if (e.touches && e.touches.length > 1) e.preventDefault() }, { passive: false });
+{ let ultimoToque = 0; document.addEventListener("touchend", e => { const agora = Date.now(); if (agora - ultimoToque < 320 && !(e.target.closest && e.target.closest("input,textarea,select"))) { e.preventDefault(); e.target.click && e.target.closest("button,[data-act]") && e.target.closest("button,[data-act]").click() } ultimoToque = agora }, { passive: false }) }
 /* ---------- começar ---------- */
 relogio();
 (async () => {

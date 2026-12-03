@@ -500,3 +500,19 @@ table.conf tr.tot td{border-top:1px solid var(--line);font-weight:800;font-size:
 .rk-barra i{display:inline-block;height:10px;border-radius:5px;background:var(--ouro);vertical-align:middle;margin-right:6px;max-width:70%}
 .rk-barra small{color:var(--muted)}
 tr.rk-1 td{background:var(--ouro-soft)}
+/* haver */
+.perda-form{padding:18px;margin-bottom:14px}
+.perda-form h3{margin:0 0 12px}
+.perda-campos{display:grid;grid-template-columns:2fr 1fr 1.4fr;gap:10px}
+@media (max-width:820px){.perda-campos{grid-template-columns:1fr 1fr}}
+.perda-campos select,.perda-campos input{width:100%}
+.ck{display:flex;gap:8px;align-items:center;margin:8px 0;font-weight:600}
+.tef-tag{font-size:11px;font-weight:700;color:var(--ok)}
+.haver-conta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px dashed var(--line2);border-radius:12px;padding:8px 10px;margin:8px 0}
+.haver-conta>span{font-weight:700}
+.haver-conta select{flex:1;min-width:160px}
+.haver-troco{margin:8px 0}
+/* sem zoom no celular: toque duplo não aumenta a tela e os campos não dão zoom ao tocar */
+html,body{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+button,a,input,select,textarea,label{touch-action:manipulation}
+@media (pointer:coarse){input,select,textarea{font-size:16px!important}}
