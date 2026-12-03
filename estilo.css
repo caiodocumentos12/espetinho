@@ -516,3 +516,9 @@ tr.rk-1 td{background:var(--ouro-soft)}
 html,body{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 button,a,input,select,textarea,label{touch-action:manipulation}
 @media (pointer:coarse){input,select,textarea{font-size:16px!important}}
+/* haver na comanda (pagamento de uma parte) */
+.parciais{border:1px dashed var(--line2);border-radius:12px;padding:6px 10px;margin:6px 0 10px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.parciais>div{display:flex;align-items:center;gap:8px}.parciais>div>span{flex:1}.parciais small{color:var(--muted)}
+.parciais .x{border:0;background:transparent;font-size:18px;cursor:pointer;color:var(--muted);padding:0 4px}
+.parciais .falta-p{border-top:1px solid var(--line);padding-top:6px;margin-top:2px;font-weight:700}
+.parcial-form{padding:14px;margin:8px 0;display:flex;flex-direction:column;gap:8px}

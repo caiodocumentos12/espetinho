@@ -255,9 +255,45 @@ function contaDe(c, cl) {
   const pessoas = Math.max(1, parseInt(cl.pessoas) || 1);
   const couvert = cl.couvert && +C.couvert > 0 ? cent(+C.couvert * pessoas) : 0;
   const total = cent(base + taxa + couvert);
-  const pago = cent((cl.pags || []).reduce((s, p) => s + p.valor, 0));
-  return { subtotal, desconto, base, pct, taxa, pessoas, couvert, total, pago, restante: cent(Math.max(0, total - pago)), troco: cent(Math.max(0, pago - total)) };
+  const antes = pagoAntes(c);
+  const pago = cent(antes + (cl.pags || []).reduce((s, p) => s + p.valor, 0));
+  return { subtotal, desconto, base, pct, taxa, pessoas, couvert, total, pago, antes, restante: cent(Math.max(0, total - pago)), troco: cent(Math.max(0, pago - total)) };
 }
+/* ---------- haver na comanda: alguém paga uma parte e a mesa continua aberta ---------- */
+const parciaisDe = c => Object.entries((c && c.parciais) || {}).filter(([, p]) => p && +p.valor > 0).map(([id, p]) => ({ id, ...p })).sort((a, b) => (a.t || 0) - (b.t || 0));
+const pagoAntes = c => cent(parciaisDe(c).reduce((s, p) => s + (+p.valor || 0), 0));
+const dinParciaisAbertos = desde => cent(Object.values(S.abertas).reduce((s, c) => s + parciaisDe(c).filter(p => p.forma === "Dinheiro" && (p.t || 0) >= desde).reduce((a, p) => a + p.valor, 0), 0));
+function salvarParcial() {
+  const f = S.parcialForm, key = S.open, c = S.abertas[key]; if (!f || !c) return;
+  const v = cent(num(f.valor));
+  if (!(v > 0)) { toast("Digite quanto a pessoa pagou."); return }
+  const falta = cent(totalDe(c) - pagoAntes(c));
+  if (v > falta + 0.004 && !confirm(`O valor (${brl(v)}) é maior que o que falta na comanda sem os 10% (${brl(falta)}). Lançar mesmo assim?`)) return;
+  const forma = FORMAS.includes(f.forma) ? f.forma : "Dinheiro";
+  const nome = String(f.nome || "").replace(/\s+/g, " ").trim().slice(0, 40);
+  gravar([{ op: "set", p: "abertas/" + key, d: { parciais: { [uid()]: { valor: v, forma, nome, t: Date.now(), por: S.nome || "" } } } }], `Haver de ${brl(v)} lançado${nome ? " (" + nome + ")" : ""}`);
+  S.parcialForm = null; render();
+}
+function tirarParcial(id) {
+  const key = S.open, c = S.abertas[key]; const p = parciaisDe(c).find(x => x.id === id); if (!p) return;
+  if (!confirm(`Tirar o haver de ${brl(p.valor)}${p.nome ? " (" + p.nome + ")" : ""}? Use só se foi lançado errado ou se o dinheiro foi devolvido.`)) return;
+  gravar([{ op: "set", p: "abertas/" + key, d: { parciais: { [id]: DEL } } }], "Haver tirado da comanda");
+}
+function blocoParciais(c, tot) {
+  const L = parciaisDe(c); if (!L.length) return "";
+  const pago = pagoAntes(c);
+  return `<div class="parciais">${L.map(p => `<div><span>Haver${p.nome ? " · <b>" + esc(p.nome) + "</b>" : ""} <small>${esc(p.forma)} · ${new Date(p.t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</small></span><b class="num">− ${brl(p.valor)}</b>${ehCaixa() ? `<button class="x" data-act="parcialTirar" data-id="${p.id}" aria-label="Tirar">×</button>` : ""}</div>`).join("")}
+    <div class="falta-p"><span>Falta pagar (sem os 10%)</span><b class="num">${brl(Math.max(0, tot - pago))}</b></div></div>`;
+}
+function formParcial() {
+  const f = S.parcialForm;
+  return `<div class="cartao parcial-form"><b>Receber uma parte (haver)</b><p style="margin:4px 0 8px;color:var(--muted);font-size:13px">Quem vai embora paga a parte dela. O valor fica na comanda e é descontado quando a mesa fechar.</p>
+    <label class="campo">Valor pago (R$)<input id="parcialValor" inputmode="decimal" value="${esc(f.valor || "")}" placeholder="0,00" autocomplete="off"></label>
+    <div class="pag">${FORMAS.map(x => `<button data-act="parcialForma" data-p="${x}" aria-pressed="${f.forma === x}">${x}</button>`).join("")}</div>
+    <label class="campo">Quem pagou (opcional)<input id="parcialNome" value="${esc(f.nome || "")}" maxlength="40" placeholder="Ex.: João"></label>
+    <div class="linha"><button class="btn" data-act="parcialCancelar">Voltar</button><button class="btn ouro" data-act="parcialSalvar">Lançar haver</button></div></div>`;
+}
+
 function addPagamento() {
   const cl = S.closing; const c = S.abertas[S.open]; if (!cl || !c || !cl.forma) return false;
   const k = contaDe(c, cl);
@@ -278,7 +314,7 @@ function fecharConta() {
   for (const p of cl.pags) if (p.haver && saldoHaver(p.haver) + 0.004 < p.valor) { toast("O haver desse cliente não tem esse saldo. Confira."); return }
   // quanto ficou em cada forma (o troco sai do dinheiro)
   let falta = k.total; const pagamentos = [];
-  for (const p of cl.pags) { const v = cent(Math.min(p.valor, falta)); falta = cent(falta - v); if (v > 0 || !pagamentos.length) pagamentos.push({ forma: p.forma, valor: v, ...(p.haver ? { haver: p.haver } : {}) }) }
+  for (const p of [...parciaisDe(c).map(x => ({ forma: x.forma, valor: x.valor, parcial: true, nome: x.nome || "" })), ...cl.pags]) { const v = cent(Math.min(p.valor, falta)); falta = cent(falta - v); if (v > 0 || !pagamentos.length) pagamentos.push({ forma: p.forma, valor: v, ...(p.parcial ? { parcial: true, nome: p.nome } : {}), ...(p.haver ? { haver: p.haver } : {}) }) }
   const { tipo, n } = baseComanda(key);
   const reg = {
     tipo, n, cliente: c.cliente || "", itens: itensDe(c).map(i => ({ pid: i.pid, nome: i.nome, preco: i.preco, un: i.un || "un", qtd: i.qtd, t: i.t, ...(i.obs ? { obs: i.obs } : {}), ...(i.por ? { por: i.por } : {}), ...(i.s ? { s: i.s } : {}) })),
@@ -482,6 +518,8 @@ function transferir(de, para) {
   const cli = [bTem && b.cliente, a.cliente].filter(Boolean).join(" + ");
   if (cli) cab.cliente = cli.slice(0, 60);
   if (a.abriu && !bTem) cab.abriu = a.abriu;
+  const parciais = { ...(bTem && b.parciais || {}), ...(a.parciais || {}) };
+  if (Object.keys(parciais).length) cab.parciais = JSON.parse(JSON.stringify(parciais));
   const itens = JSON.parse(JSON.stringify(Object.fromEntries(itensDe(a).map(({ id, ...i }) => [id, i]))));
   gravar([{ op: "set", p: "abertas/" + para, d: { ...cab, itens } }, { op: "delete", p: "abertas/" + de }],
     (bTem ? "Juntou com " : "Transferida para ") + nomeTipo(cab.tipo) + " " + cab.n);
@@ -521,7 +559,7 @@ async function prepararFechamento() {
     const res = resumoVendas(v);
     const sangria = cent(m.filter(x => x.tipo === "sangria").reduce((s, x) => s + x.valor, 0));
     const reforco = cent(m.filter(x => x.tipo === "reforco").reduce((s, x) => s + x.valor, 0));
-    S.caixaForm = { tipo: "fechar", v: "", res, sangria, reforco, esperado: cent((t.fundo || 0) + (res.por.Dinheiro || 0) + reforco - sangria) };
+    S.caixaForm = { tipo: "fechar", v: "", res, sangria, reforco, esperado: cent((t.fundo || 0) + (res.por.Dinheiro || 0) + dinParciaisAbertos(t.abertoEm) + reforco - sangria) };
   } catch (e) { S.caixaForm = null; toast("Não consegui juntar as vendas do turno.") }
   render();
 }
@@ -659,7 +697,8 @@ function imprimir(reg) {
   ${reg.taxa > 0 ? `<tr><td>Serviço (${String(reg.taxaPct).replace(".", ",")}%)</td><td class="r">${brl(reg.taxa)}</td></tr>` : ""}
   ${reg.couvert > 0 ? `<tr><td>Couvert (${reg.pessoas}x)</td><td class="r">${brl(reg.couvert)}</td></tr>` : ""}
   <tr><td><b>TOTAL</b></td><td class="r"><b>${brl(reg.total)}</b></td></tr>
-  ${(reg.pagamentos || []).filter(p => p.haver).map(p => `<tr><td>Pago com haver</td><td class="r">${brl(p.valor)}</td></tr>`).join("")}
+  ${(reg.pagamentos || []).filter(p => p.parcial).map(p => `<tr><td>Haver na comanda${p.nome ? " (" + esc(p.nome) + ")" : ""} · ${esc(p.forma)}</td><td class="r">${brl(p.valor)}</td></tr>`).join("")}
+  ${(reg.pagamentos || []).filter(p => p.haver).map(p => `<tr><td>Pago com haver do cliente</td><td class="r">${brl(p.valor)}</td></tr>`).join("")}
   ${reg.trocoHaver > 0 ? `<tr><td>Troco guardado como haver${reg.haverDe ? " (" + esc(reg.haverDe) + ")" : ""}</td><td class="r">${brl(reg.trocoHaver)}</td></tr>` : ""}
   ${reg.pessoas > 1 ? `<tr><td>Dividido por ${reg.pessoas}</td><td class="r">${brl(reg.total / reg.pessoas)} cada</td></tr>` : ""}
   ${pags.map(p => `<tr><td>${esc(p.forma)}</td><td class="r">${brl(p.valor)}</td></tr>`).join("")}
@@ -798,7 +837,7 @@ function grade(tipo) {
     const preparo = its.reduce((s, i) => s + pendente(i), 0);
     h += `<button class="mesa ${st}" data-act="abrir" data-k="${tipo}-${n}" aria-label="${nomeTipo(tipo)} ${n}">
       <span class="rot">${!c ? (c0 && c0.cliente ? "Aguardando" : "Livre") : c.status === "conta" ? "Conta" : "Ocupada"}</span><span class="n num">${n}</span>
-      ${c ? `${c.cliente ? `<span class="cli">${esc(c.cliente)}</span>` : ""}<span class="val num">${brl(totalDe(c))}</span><span class="info num">${its.length} ${its.length === 1 ? "item" : "itens"} · ${minutos(c.abertaEm)}</span>` : ""}
+      ${c ? `${c.cliente ? `<span class="cli">${esc(c.cliente)}</span>` : ""}<span class="val num">${brl(totalDe(c))}</span>${pagoAntes(c) ? `<span class="info num">haver ${brl(pagoAntes(c))}</span>` : ""}<span class="info num">${its.length} ${its.length === 1 ? "item" : "itens"} · ${minutos(c.abertaEm)}</span>` : ""}
       ${!c && c0 && c0.cliente ? `<span class="cli">${esc(c0.cliente)}</span>` : ""}
       ${preparo ? `<span class="brasa-tag" title="Itens em preparo"><svg><use href="#i-panela"/></svg>${preparo}</span>` : ""}</button>`;
   }
@@ -923,7 +962,7 @@ function viewCaixa() {
   <p style="color:var(--muted);margin:-4px 0 12px;font-size:13px">Dia: de ${CORTE}h às ${inicioNoite()}h · Noite: das ${inicioNoite()}h até ${CORTE}h da madrugada (conta no caixa do dia em que começou). O horário muda em Ajustes.</p>
   <div class="kpis">
     <div class="kpi cartao dest"><small>${S.periodo === "todos" ? "Total recebido" : PERIODO_NOME[S.periodo]} ${S.dia === hoje() ? "hoje" : "em " + dataBR(S.dia)}</small><b class="num">${brl(res.total)}</b></div>
-    ${S.dia === hoje() && S.turno && S.turno.aberto ? (() => { const t = S.turno; const din = S.fechadasHoje.filter(r => r.fechadaEm >= t.abertoEm).reduce((s, r) => s + formasDe(r).filter(x => x.forma === "Dinheiro").reduce((a, x) => a + x.valor, 0), 0); const mv = S.caixamovHoje.filter(m => m.t >= t.abertoEm); const gaveta = cent((t.fundo || 0) + din + mv.filter(m => m.tipo === "reforco").reduce((a, m) => a + m.valor, 0) - mv.filter(m => m.tipo === "sangria").reduce((a, m) => a + m.valor, 0));
+    ${S.dia === hoje() && S.turno && S.turno.aberto ? (() => { const t = S.turno; const din = S.fechadasHoje.filter(r => r.fechadaEm >= t.abertoEm).reduce((s, r) => s + formasDe(r).filter(x => x.forma === "Dinheiro").reduce((a, x) => a + x.valor, 0), 0); const mv = S.caixamovHoje.filter(m => m.t >= t.abertoEm); const gaveta = cent((t.fundo || 0) + din + dinParciaisAbertos(t.abertoEm) + mv.filter(m => m.tipo === "reforco").reduce((a, m) => a + m.valor, 0) - mv.filter(m => m.tipo === "sangria").reduce((a, m) => a + m.valor, 0));
       return `<div class="kpi cartao"><small>Troco inicial</small><b class="num">${brl(t.fundo || 0)}</b></div><div class="kpi cartao"><small>Deve ter na gaveta agora</small><b class="num">${brl(gaveta)}</b></div>` })() : ""}
     ${S.periodo === "todos" ? `<div class="kpi cartao"><small>Turno do dia</small><b class="num">${brl(somaP("dia"))}</b></div><div class="kpi cartao"><small>Turno da noite</small><b class="num">${brl(somaP("noite"))}</b></div>` : ""}
     ${FORMAS.map(p => `<div class="kpi cartao"><small>${p}</small><b class="num">${brl(res.por[p])}</b><div class="barra"><i style="width:${res.total ? Math.round(res.por[p] / res.total * 100) : 0}%"></i></div></div>`).join("")}
@@ -1197,7 +1236,7 @@ function rodapeFechar(c) {
   </div>
   <div class="total"><span>Total a pagar</span><b class="num">${brl(k.total)}</b></div>
   <div class="dividir"><span>Pessoas</span><div class="qtd"><button data-act="pesMenos" aria-label="Menos pessoas">−</button><span class="num">${k.pessoas}</span><button data-act="pesMais" aria-label="Mais pessoas">+</button></div>${k.pessoas > 1 ? `<b class="num">${brl(k.total / k.pessoas)} cada</b>` : ""}</div>
-  ${cl.pags.length ? `<div class="pagos">${cl.pags.map((p, i) => `<div><span>${esc(p.forma)}${p.haver ? ` <small class="tef-tag">${esc(p.nome || "")}</small>` : ""}</span><b class="num">${brl(p.valor)}</b><button class="x" data-act="rmPag" data-i="${i}" aria-label="Tirar">×</button></div>`).join("")}
+  ${cl.pags.length || k.antes ? `<div class="pagos">${parciaisDe(c).map(p => `<div><span>${esc(p.forma)} <small class="tef-tag">haver${p.nome ? " · " + esc(p.nome) : ""}</small></span><b class="num">${brl(p.valor)}</b><span></span></div>`).join("")}${cl.pags.map((p, i) => `<div><span>${esc(p.forma)}${p.haver ? ` <small class="tef-tag">${esc(p.nome || "")}</small>` : ""}</span><b class="num">${brl(p.valor)}</b><button class="x" data-act="rmPag" data-i="${i}" aria-label="Tirar">×</button></div>`).join("")}
     <div class="falta"><span>${k.restante > 0 ? "Falta receber" : k.troco > 0 ? "Troco" : "Tudo recebido"}</span><b class="num">${brl(k.restante > 0 ? k.restante : k.troco)}</b></div></div>` : ""}
   ${blocoHaverConta(c, cl, k)}
   ${k.restante > 0 ? `<div class="pag">${FORMAS.map(p => `<button data-act="pag" data-p="${p}" aria-pressed="${cl.forma === p}">${p}</button>`).join("")}</div>
@@ -1233,10 +1272,11 @@ function painel() {
     ${c ? `<div class="linha"><button class="btn ouro" data-act="regConsumo">Registrar consumo</button></div>${ehCaixa() ? `<div class="linha"><button class="btn limpo" data-act="cancelar">Cancelar consumo</button></div>` : ""}`
       : `<p style="color:var(--muted);margin:0;font-size:13px">Toque nos produtos que o funcionário vai consumir. Eles baixam o estoque, sem valor.</p>`}`;
   } else {
-    pe = `<div class="total"><span>Total</span><b class="num">${brl(tot)}</b></div>
+    pe = `<div class="total"><span>Total</span><b class="num">${brl(tot)}</b></div>${blocoParciais(c, tot)}
     ${c ? `<div class="linha"><button class="btn conta" data-act="conta">${c.status === "conta" ? "Desfazer pedido de conta" : "Pedir conta"}</button><button class="btn" data-act="trAbrir">Transferir / juntar</button></div>` : ""}
     ${!ehCaixa() ? (c ? `<p style="color:var(--muted);margin:0;font-size:13px">O fechamento da conta é feito no caixa.</p>` : `<p style="color:var(--muted);margin:0;font-size:13px">Toque nos produtos para abrir a comanda.</p>`)
       : c ? `<div class="linha"><button class="btn ouro" data-act="fecharConta">Fechar conta</button></div>
+      ${S.parcialForm ? formParcial() : `<div class="linha"><button class="btn" data-act="parcialAbrir">Receber uma parte (haver)</button></div>`}
       <div class="linha"><button class="btn limpo" data-act="printPrevia">Imprimir prévia</button><button class="btn limpo" data-act="cancelar">Cancelar comanda</button></div>`
       : `<p style="color:var(--muted);margin:0">Toque nos produtos para abrir a comanda.</p>`}`;
   }
@@ -1361,6 +1401,11 @@ document.addEventListener("click", async e => {
     case "hvDevolver": devolverHaver(b.dataset.k); break;
     case "hvUsar": { const cl = S.closing; const c = S.abertas[S.open]; if (!cl || !c) break; const kk = contaDe(c, cl); const h = listaHaver().find(x => x.k === b.dataset.k); if (!h) break;
       const usado = cl.pags.filter(p => p.haver === h.k).reduce((s2, p) => s2 + p.valor, 0); const v = cent(Math.min(h.saldo - usado, kk.restante)); if (v > 0) cl.pags.push({ forma: "Haver", valor: v, haver: h.k, nome: h.nome }); render(); break }
+    case "parcialAbrir": S.parcialForm = { valor: "", forma: "Dinheiro", nome: "" }; render(); document.getElementById("parcialValor")?.focus(); break;
+    case "parcialCancelar": S.parcialForm = null; render(); break;
+    case "parcialForma": if (S.parcialForm) { S.parcialForm.forma = b.dataset.p; render() } break;
+    case "parcialSalvar": salvarParcial(); break;
+    case "parcialTirar": tirarParcial(b.dataset.id); break;
     case "pesoCancelar": S.peso = null; render(); break;
     case "pesoOk": lancarPeso(); break;
     case "conta": { const c = S.abertas[S.open]; if (c) gravar([{ op: "set", p: "abertas/" + S.open, d: { ...baseComanda(S.open), status: c.status === "conta" ? "aberta" : "conta" } }]); break }
@@ -1529,6 +1574,8 @@ document.addEventListener("input", e => {
   else if (t.id === "obsEdit") { S.obsEditVal = t.value }
   else if (t.id === "cliNome") { S.cliForm = t.value }
   else if (t.id === "funcNome") { S.funcForm = t.value }
+  else if (t.id === "parcialValor" && S.parcialForm) { S.parcialForm.valor = t.value }
+  else if (t.id === "parcialNome" && S.parcialForm) { S.parcialForm.nome = t.value }
   else if (t.id === "hvNome" && S.haverForm) { S.haverForm.nome = t.value }
   else if (t.id === "hvValor" && S.haverForm) { S.haverForm.valor = t.value }
   else if (t.id === "hvTroco" && S.closing) { S.closing.trocoHaver = t.checked; render() }
