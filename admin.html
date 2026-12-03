@@ -28,7 +28,8 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const data = t => t ? new Date(t).toLocaleDateString("pt-BR") : "—";
 const raiz = document.getElementById("raiz");
 function toast(m) { const t = document.getElementById("toast"); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3000) }
-let banco, usuario, lojas = [], filtro = "";
+let banco, usuario, lojas = [], filtro = "", editando = null;
+const isoDia = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") };
 
 function telaLogin(erro = "") {
   raiz.innerHTML = `<form class="cartao caixa-login" id="f"><h2 style="margin:0">Painel do suporte</h2>
@@ -68,14 +69,34 @@ function desenhar() {
     return `<tr><td><b>${esc(l.config?.nome || "(sem nome)")}</b><br><small>${esc(l.email || "")} · desde ${data(l.criadaEm)}</small></td>
     <td class="num"><b>${esc(l.id.slice(0, 8).toUpperCase())}</b></td>
     <td>${l.licenca?.plano === "mensal" ? "Mensal" + (l.licenca.preco ? " · R$ " + l.licenca.preco : "") : "Teste"}</td>
-    <td class="num"><span class="pill ${venc ? "zero" : dias <= 5 ? "baixo" : "ok"}">${data(fim)}</span><br><small>${venc ? "vencida" : dias + " dia(s)"}</small></td>
-    <td><div class="acoes"><button class="btn ouro peq" data-ren="${l.id}" data-d="30">+30 dias</button><button class="btn peq" data-ren="${l.id}" data-d="7">+7 dias</button><button class="btn limpo peq" data-ren="${l.id}" data-d="0">Bloquear</button></div></td></tr>` }).join("")
+    <td class="num">${l.licenca?.inicio ? `<small>de ${data(l.licenca.inicio)}</small><br>` : ""}<span class="pill ${venc ? "zero" : dias <= 5 ? "baixo" : "ok"}">${data(fim)}</span><br><small>${venc ? "vencida" : dias + " dia(s)"}</small></td>
+    <td><div class="acoes"><button class="btn ouro peq" data-ren="${l.id}" data-d="30">+30 dias</button><button class="btn peq" data-ren="${l.id}" data-d="7">+7 dias</button><button class="btn peq" data-datas="${l.id}">De… até…</button><button class="btn limpo peq" data-ren="${l.id}" data-d="0">Bloquear</button></div></td></tr>
+    ${editando === l.id ? `<tr class="datas-adm"><td colspan="5"><div class="acoes" style="justify-content:flex-start;flex-wrap:wrap;align-items:flex-end;gap:10px">
+      <label class="campo">De<input type="date" id="dt-de" value="${isoDia(l.licenca?.inicio || l.criadaEm || Date.now())}"></label>
+      <label class="campo">Até<input type="date" id="dt-ate" value="${isoDia(Math.max(Date.now(), fim) + 30 * DIA)}"></label>
+      <label class="campo">Plano<select id="dt-plano"><option value="mensal">Mensal (pago)</option><option value="teste">Teste (grátis)</option></select></label>
+      <label class="campo">Valor (R$)<input id="dt-valor" inputmode="decimal" style="width:110px" value="${esc(l.licenca?.preco || window.MESTRE.suporte?.valor || 300)}"></label>
+      <button class="btn ouro" id="dt-salvar" data-id="${l.id}">Salvar período</button><button class="btn limpo" id="dt-cancelar">Cancelar</button></div>
+      <small style="color:var(--muted)">A licença vale até o fim do dia escolhido em "Até".</small></td></tr>` : ""}` }).join("")
     || `<tr><td colspan="5" class="vazio">Nenhuma conta encontrada.</td></tr>`}
   </tbody></table></div>
   <p style="color:var(--muted);font-size:13px">O cliente informa o código que aparece em Ajustes > Licença. "+30 dias" conta a partir do vencimento (ou de hoje, se já venceu). A renovação chega sozinha em todos os celulares do cliente.</p>`;
   ligarBasicos();
   document.getElementById("rec").onclick = carregar;
   document.getElementById("filtro").oninput = e => { filtro = e.target.value; const p = e.target.selectionStart; desenhar(); const i = document.getElementById("filtro"); i.focus(); i.setSelectionRange(p, p) };
+  raiz.querySelectorAll("[data-datas]").forEach(b => b.onclick = () => { editando = editando === b.dataset.datas ? null : b.dataset.datas; desenhar() });
+  document.getElementById("dt-cancelar")?.addEventListener("click", () => { editando = null; desenhar() });
+  document.getElementById("dt-salvar")?.addEventListener("click", async e => {
+    const l = lojas.find(x => x.id === e.target.dataset.id); if (!l) return;
+    const de = document.getElementById("dt-de").value, ate = document.getElementById("dt-ate").value;
+    if (!de || !ate) { toast("Escolha as duas datas."); return }
+    const inicio = new Date(de + "T00:00:00").getTime(), fim = new Date(ate + "T23:59:59").getTime();
+    if (fim < inicio) { toast("A data final é antes da inicial."); return }
+    const plano = document.getElementById("dt-plano").value === "teste" ? "teste" : "mensal";
+    const preco = +String(document.getElementById("dt-valor").value).replace(",", ".") || 0;
+    try { await banco.renovar(l.id, fim, preco, { inicio, plano }); editando = null; toast(`Liberado de ${data(inicio)} até ${data(fim)}`); carregar() }
+    catch (er) { toast("Não foi possível: " + (er.code || er.message)) }
+  });
   raiz.querySelectorAll("[data-ren]").forEach(b => b.onclick = async () => {
     const l = lojas.find(x => x.id === b.dataset.ren); const d = +b.dataset.d;
     const base = Math.max(Date.now(), l.licenca?.fim || 0);

@@ -81,7 +81,7 @@ async function bancoFirebase(cfg) {
     },
     // painel do Caio
     async listarLojas() { const s = await F.getDocs(F.collection(db, "lojas")); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
-    renovar: (id, fim, preco) => F.setDoc(F.doc(db, "lojas", id), { licenca: { fim, plano: "mensal", preco: preco || 0, renovadaEm: Date.now() } }, { merge: true }),
+    renovar: (id, fim, preco, extra = {}) => F.setDoc(F.doc(db, "lojas", id), { licenca: { fim, plano: extra.plano || "mensal", preco: preco || 0, renovadaEm: Date.now(), ...(extra.inicio ? { inicio: extra.inicio } : {}) } }, { merge: true }),
   };
 }
 
