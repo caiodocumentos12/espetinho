@@ -130,7 +130,10 @@ function situacao(p) {
 }
 function vendidoHoje() {
   const v = {};
-  for (const r of S.fechadasHoje) for (const i of r.itens || []) { const id = String(i.pid).split("~")[0]; v[id] = arred((v[id] || 0) + i.qtd) }
+  const soma = i => { const id = String(i.pid).split("~")[0]; v[id] = arred((v[id] || 0) + i.qtd) };
+  for (const r of S.fechadasHoje) for (const i of r.itens || []) soma(i);
+  // mesas e comandas ainda abertas também contam (o estoque já baixou quando o garçom lançou)
+  for (const [k, c] of Object.entries(S.abertas)) if (!k.startsWith("func-")) for (const i of itensDe(c)) soma(i);
   return v;
 }
 
@@ -1121,8 +1124,8 @@ function viewEstoque() {
     <span class="chip"><b class="num" style="color:var(--aviso)">${baixos.filter(p => situacao(p).cls === "baixo").length}</b> acabando</span>
     <span class="chip"><b class="num" style="color:var(--perigo)">${baixos.filter(p => situacao(p).cls === "zero").length}</b> zerados</span>
     ${baixos.length ? `<button class="btn peq" data-act="listaCompras">Lista de compras</button>` : ""}</div>
-  <p style="color:var(--muted);margin:0 0 14px;max-width:70ch">Cada pedido lançado já baixa o estoque na hora. Se o pedido for cancelado ou um item removido, a quantidade volta. Use <b>+ Entrada</b> quando chegar mercadoria e <b>Ajustar contagem</b> depois de contar o que sobrou.</p>
-  ${ctrl.length ? `<div class="cartao tabela"><table><thead><tr><th>Produto</th><th>Em estoque</th><th>Vendido hoje</th><th>Mínimo</th><th>Situação</th><th></th></tr></thead><tbody>
+  <p style="color:var(--muted);margin:0 0 14px;max-width:70ch">Cada pedido lançado na mesa ou na comanda já baixa o estoque na hora, sem esperar fechar a conta. Se o pedido for cancelado ou um item removido, a quantidade volta. Use <b>+ Entrada</b> quando chegar mercadoria e <b>Ajustar contagem</b> depois de contar o que sobrou.</p>
+  ${ctrl.length ? `<div class="cartao tabela"><table><thead><tr><th>Produto</th><th>Em estoque</th><th>Vendido hoje<br><small style="font-weight:400">com mesas abertas</small></th><th>Mínimo</th><th>Situação</th><th></th></tr></thead><tbody>
     ${ctrl.sort((a, b) => situacao(b).cls.localeCompare(situacao(a).cls) || a.nome.localeCompare(b.nome)).map(linha).join("")}</tbody></table></div>`
     : `<div class="vazio">Nenhum produto com controle de estoque. Marque "Controlar" no Cardápio.</div>`}
   <div class="secao"><h2>Últimas entradas e ajustes</h2></div>
