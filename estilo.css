@@ -529,3 +529,21 @@ button,a,input,select,textarea,label{touch-action:manipulation}
 .prod.esgotado{opacity:.6;background:var(--perigo-soft);border-color:var(--perigo);cursor:not-allowed}
 .prod.esgotado b,.prod.esgotado span{color:var(--muted)}
 .prod .est-q.zero{color:#fff;background:var(--perigo);border-radius:6px;padding:2px 6px;align-self:flex-start;letter-spacing:.04em}
+/* 2.7d — celulares dos funcionários (igual Gastrobar) */
+.cel-chip{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600}
+.cel-chip svg{width:18px;height:18px}
+.cel-chip b{background:var(--ok-soft);color:var(--ok);border-radius:999px;padding:2px 8px;font-size:12px}
+.cel-chip b.pd{background:var(--aviso-soft);color:var(--aviso)}
+.cel-chip.pede{border-color:var(--aviso)}
+.cel-modal{position:fixed;z-index:60;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94vw);max-height:88vh;overflow:auto;padding:22px 20px}
+.cel-modal h2{margin:0 36px 6px 0;font-size:22px}
+.cel-modal .fechar{position:absolute;top:14px;right:14px}
+.cel-dica{color:var(--muted);margin:0 0 16px;font-size:14px}
+.cel-caixa{border:1.5px solid var(--line);border-radius:14px;padding:14px 16px}
+.cel-caixa h3{text-align:center;margin:4px 0 10px;font-size:19px;display:flex;align-items:center;justify-content:center;gap:8px}
+.cel-n{background:var(--perigo);color:#fff;border-radius:999px;font-size:13px;padding:1px 9px}
+.cel-l{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:12px 0}
+.cel-l b{display:block;font-size:16px}
+.cel-l small{display:block;color:var(--muted);font-size:13px}
+.cel-l small.lib{color:var(--ok)} .cel-l small.pede{color:var(--aviso);font-weight:700} .cel-l small.bloq{color:var(--perigo)}
+.cel-l .btn{white-space:nowrap}
