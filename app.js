@@ -651,6 +651,32 @@ function opsBloquearTodos() {
   for (const [id, g] of Object.entries(S.garcons || {})) { if (g && g.dia !== hoje() && !g.ok) d[id] = DEL; else if (g && g.ok) d[id] = { ok: false, em: Date.now(), por: S.nome || "" } }
   return Object.keys(d).length ? [{ op: "set", p: "dados/garcons", d }] : [];
 }
+/* situação de um celular: "lib" liberado, "pede" pedindo liberação, "bloq" bloqueado */
+const sitGarcom = g => !g ? "bloq" : g.ok && g.dia === hoje() ? "lib" : g.dia === hoje() && g.pediu && g.pediu > (g.em || 0) ? "pede" : "bloq";
+const todosGarcons = () => Object.entries(S.garcons || {}).filter(([, g]) => g && typeof g === "object").map(([id, g]) => ({ id, ...g, sit: sitGarcom(g) }))
+  .sort((a, b) => ({ pede: 0, lib: 1, bloq: 2 }[a.sit] - { pede: 0, lib: 1, bloq: 2 }[b.sit]) || (a.nome || "").localeCompare(b.nome || ""));
+function opsLiberarTodos() {
+  const d = {};
+  for (const g of todosGarcons()) if (g.sit !== "lib" && g.dia === hoje()) d[g.id] = { ok: true, dia: hoje(), por: S.nome || "", em: Date.now() };
+  return Object.keys(d).length ? [{ op: "set", p: "dados/garcons", d }] : [];
+}
+function viewGarcons() {
+  if (S.garcons == null) return `<div class="vazio">Carregando…</div>`;
+  const L = todosGarcons(); const n = s => L.filter(g => g.sit === s).length;
+  const linha = g => `<div class="cartao garcom-c ${g.sit}">
+    <div class="gc-nome"><span class="pt ${g.sit === "lib" ? "ok" : g.sit === "pede" ? "esp" : "bl"}"></span><b>${esc(g.nome || "Sem nome")}</b>
+      <small>${g.sit === "lib" ? "Liberado" + (g.em ? " às " + hora(g.em) : "") + (g.por ? " por " + esc(g.por) : "")
+        : g.sit === "pede" ? "Pedindo liberação desde " + hora(g.pediu)
+        : "Bloqueado" + (g.dia && g.dia !== hoje() ? " · último uso " + dataBR(g.dia) : g.em ? " às " + hora(g.em) : "")}</small></div>
+    <div class="gc-bts">${g.sit === "lib" ? `<button class="btn perigo" data-act="bloqGarcom" data-id="${esc(g.id)}">Bloquear</button>`
+      : `<button class="btn ouro" data-act="libGarcom" data-id="${esc(g.id)}">Liberar</button>`}
+      ${g.sit !== "lib" && g.dia !== hoje() ? `<button class="btn limpo peq" data-act="rmGarcom" data-id="${esc(g.id)}">Tirar da lista</button>` : ""}</div></div>`;
+  return `<div class="resumo"><span class="chip"><b class="num">${n("lib")}</b> liberados</span><span class="chip"><b class="num">${n("pede")}</b> pedindo</span><span class="chip"><b class="num">${n("bloq")}</b> bloqueados</span></div>
+  ${!usaLiberacao() ? `<div class="aviso amarelo"><span>A liberação dos garçons está desligada: os garçons usam o aplicativo sem pedir. Ligue em Ajustes → Garçons e estoque.</span></div>` : ""}
+  <div class="linha" style="margin-bottom:14px">${L.some(g => g.sit !== "lib" && g.dia === hoje()) ? `<button class="btn ouro" data-act="libTodos">Liberar todos de hoje</button>` : ""}${L.some(g => g.sit === "lib") ? `<button class="btn perigo" data-act="bloqTodos">Bloquear todos</button>` : ""}</div>
+  ${L.length ? `<div class="garcons-lista">${L.map(linha).join("")}</div>` : `<div class="vazio">Nenhum celular de garçom ainda. Quando o garçom abrir o aplicativo como Atendente, ele aparece aqui para você liberar.</div>`}
+  <p class="mini" style="margin-top:14px;max-width:70ch">O garçom liberado usa o aplicativo até o fim do dia (5h da manhã) ou até você tocar em <b>Bloquear</b>. Ao fechar o caixa, todos são bloqueados.</p>`;
+}
 const garconsHoje = () => Object.entries(S.garcons || {}).filter(([, g]) => g && g.dia === hoje()).map(([id, g]) => ({ id, ...g })).sort((a, b) => (a.nome || "").localeCompare(b.nome || ""));
 function telaAguardando() {
   pedirLiberacao();
@@ -659,20 +685,20 @@ function telaAguardando() {
     ${S.logo ? `<img class="login-logo" src="${S.logo}" alt="">` : `<svg class="login-marca" viewBox="0 0 24 24"><use href="#i-caixa"/></svg>`}
     <h2>Aguardando o caixa</h2>
     <p>${S.nome ? `Olá, <b>${esc(S.nome)}</b>. ` : ""}Este celular só lança pedidos depois que o <b>caixa liberar</b>.</p>
-    <div class="aviso amarelo" style="margin:0"><span>${S.garcons == null ? "Conferindo…" : g && g.dia === hoje() ? "Pedido enviado. Peça para o caixa tocar em <b>Liberar</b>." : "Enviando o pedido para o caixa…"}</span></div>
+    <div class="aviso amarelo" style="margin:0"><span>${S.garcons == null ? "Conferindo…" : sitGarcom(g) === "pede" ? "Pedido enviado. Peça para o caixa tocar em <b>Liberar</b>." : g && g.dia === hoje() && g.em ? "O caixa bloqueou este celular. Toque em <b>Pedir liberação</b>." : "Enviando o pedido para o caixa…"}</span></div>
     ${!S.online ? `<div class="aviso perigo" style="margin:0"><span>Sem internet. O caixa só recebe o pedido quando a internet voltar.</span></div>` : ""}
-    <button class="btn ouro bloco" data-act="pedirLib">Pedir de novo</button>
+    <button class="btn ouro bloco" data-act="pedirLib">Pedir liberação</button>
     <button class="btn limpo bloco" data-act="trocarPapel">Trocar função ou nome</button>
   </div></div>`;
 }
 function blocoGarcons(soPedidos) {
   if (!ehCaixa() || !usaLiberacao() || S.garcons == null) return "";
-  const L = garconsHoje(); const pend = L.filter(g => !g.ok);
+  const L = garconsHoje().map(g => ({ ...g, sit: sitGarcom(g) })); const pend = L.filter(g => g.sit === "pede");
   if (soPedidos) return pend.map(g => `<div class="aviso amarelo"><span><b>${esc(g.nome || "Atendente sem nome")}</b> está pedindo para usar o aplicativo.</span><button class="btn peq ouro" data-act="libGarcom" data-id="${esc(g.id)}">Liberar</button></div>`).join("");
-  return `<div class="cartao garcons"><div class="garcons-topo"><b>Celulares dos garçons</b><small>Só lançam pedidos depois que você libera. Vale até o fim do dia ou até fechar o caixa.</small>
-    ${L.some(g => g.ok) ? `<button class="btn peq limpo" data-act="bloqTodos">Bloquear todos</button>` : ""}</div>
-    ${L.length ? L.map(g => `<div class="garcom-l"><span class="pt ${g.ok ? "ok" : "esp"}"></span><b>${esc(g.nome || "Sem nome")}</b><small>${g.ok ? "Liberado" + (g.em ? " às " + hora(g.em) : "") : "Pedindo liberação" + (g.pediu ? " desde " + hora(g.pediu) : "")}</small>
-      ${g.ok ? `<button class="btn peq" data-act="bloqGarcom" data-id="${esc(g.id)}">Bloquear</button>` : `<button class="btn peq ouro" data-act="libGarcom" data-id="${esc(g.id)}">Liberar</button>`}</div>`).join("")
+  return `<div class="cartao garcons"><div class="garcons-topo"><b>Celulares dos garçons</b><button class="btn peq" data-act="view" data-v="garcons">Abrir painel</button><small>Só lançam pedidos depois que você libera. Vale até o fim do dia ou até fechar o caixa.</small>
+    ${L.some(g => g.sit === "lib") ? `<button class="btn peq limpo" data-act="bloqTodos">Bloquear todos</button>` : ""}</div>
+    ${L.length ? L.map(g => `<div class="garcom-l"><span class="pt ${g.sit === "lib" ? "ok" : g.sit === "pede" ? "esp" : "bl"}"></span><b>${esc(g.nome || "Sem nome")}</b><small>${g.sit === "lib" ? "Liberado" + (g.em ? " às " + hora(g.em) : "") : g.sit === "pede" ? "Pedindo liberação" + (g.pediu ? " desde " + hora(g.pediu) : "") : "Bloqueado"}</small>
+      ${g.sit === "lib" ? `<button class="btn peq" data-act="bloqGarcom" data-id="${esc(g.id)}">Bloquear</button>` : `<button class="btn peq ouro" data-act="libGarcom" data-id="${esc(g.id)}">Liberar</button>`}</div>`).join("")
       : `<p class="mini" style="margin:6px 0 0">Nenhum garçom pediu hoje. Quando o garçom abrir o aplicativo, o pedido aparece aqui.</p>`}</div>`;
 }
 
@@ -917,7 +943,7 @@ function liberarCaixa() { S.caixaLiberado = true; S.pin = { v: "", v2: "", etapa
 function bloquearCaixa() { S.caixaLiberado = false; guardar("me_caixa_ate", null); S.open = null; render() }
 
 /* ---------- telas: trabalho ---------- */
-const TITULOS = { mesas: "Salão", fichas: "Balcão", grelha: "Churrasqueira", cozinha: "Cozinha", bar: "Bar", caixa: "Caixa", relatorios: "Relatórios", func: "Funcionários", estoque: "Estoque", cardapio: "Cardápio", config: "Ajustes" };
+const TITULOS = { garcons: "Garçons", mesas: "Salão", fichas: "Balcão", grelha: "Churrasqueira", cozinha: "Cozinha", bar: "Bar", caixa: "Caixa", relatorios: "Relatórios", func: "Funcionários", estoque: "Estoque", cardapio: "Cardápio", config: "Ajustes" };
 
 function grade(tipo) {
   const qtd = tipo === "mesa" ? cfg().numMesas : cfg().numFichas;
@@ -1416,6 +1442,7 @@ function menuVisivel(b) {
   const m = modo(); const usa = setoresEmUso();
   if (v === "adm") return m === "";
   if (v === "naoadm") return m !== "";
+  if (v === "garcons") return m === "" && usaLiberacao();
   if (v === "atende") return m !== "setor";
   if (v.startsWith("setor:")) { const s = v.slice(6); return m === "setor" ? setorDoAparelho() === s : usa.includes(s) }
   return true;
@@ -1443,10 +1470,12 @@ function render() {
   for (const [k, ST] of Object.entries(SETORES)) { const n = filaSetor(k).reduce((s, g) => s + g.qtd, 0); document.getElementById(ST.badge).textContent = n || ""; avisarSom(k, n) }
   const baixos = (cfg().produtos || []).filter(p => p.controla && situacao(p).cls !== "ok").length;
   document.getElementById("bEstoque").textContent = baixos || "";
+  { const bg = document.getElementById("bGarcons"); if (bg) bg.textContent = ehCaixa() ? todosGarcons().filter(g => g.sit === "pede").length || "" : "" }
   document.getElementById("bCaixa").textContent = S.turno && S.turno.aberto ? "" : "!";
   document.getElementById("titulo").textContent = TITULOS[S.view];
   const sub = { mesas: `${cfg().numMesas} mesas`, fichas: `${cfg().numFichas} comandas de balcão`, caixa: dataBR(S.dia), relatorios: "Vendas, atendentes e horários", estoque: "Atualizado a cada pedido", cardapio: `${(cfg().produtos || []).length} produtos`, config: "Espetinho, licença, Pix e celulares" };
   if (S.view === "func") sub.func = "Consumo sem valor, só para controle";
+  sub.garcons = "Liberar e bloquear os celulares dos garçons";
   document.getElementById("subtitulo").textContent = st ? "Toque em Pronto e o garçom é avisado no celular" : SETOR_DA_VIEW[S.view] ? "Pedidos para preparar" : !ehCaixa() ? "Modo atendente" + (S.nome ? " · " + S.nome : "") : sub[S.view];
   document.getElementById("quem").innerHTML = S.nome ? `<b>${esc(S.nome)}</b>${{ garcom: "Atendente", caixa: "Caixa", cozinha: "Cozinha", bar: "Bar", churrasqueira: "Churrasqueira" }[S.papel] || ""}` : "";
   document.getElementById("happyTopo").hidden = !happyAgora();
@@ -1459,7 +1488,7 @@ function render() {
   let h = "";
   if (S.err) h += `<div class="aviso perigo"><span>${esc(S.err)}</span></div>`;
   const vSetor = SETOR_DA_VIEW[S.view];
-  h += vSetor ? viewSetor(vSetor) : ({ mesas: () => viewGrade("mesa"), fichas: () => viewGrade("ficha"), caixa: viewCaixa, relatorios: viewRelatorios, estoque: viewEstoque, cardapio: viewCardapio, config: viewConfig, func: viewFunc })[S.view]();
+  h += vSetor ? viewSetor(vSetor) : ({ mesas: () => viewGrade("mesa"), fichas: () => viewGrade("ficha"), caixa: viewCaixa, relatorios: viewRelatorios, estoque: viewEstoque, cardapio: viewCardapio, config: viewConfig, func: viewFunc, garcons: viewGarcons })[S.view]();
   document.getElementById("app").innerHTML = h;
   document.getElementById("panelRoot").innerHTML = painel();
   document.body.style.overflow = S.open ? "hidden" : "";
@@ -1490,6 +1519,8 @@ document.addEventListener("click", async e => {
     case "pedirLib": pedirLiberacao(true); toast("Pedido enviado para o caixa"); render(); break;
     case "libGarcom": if (adm) liberarGarcom(b.dataset.id, true); break;
     case "bloqGarcom": if (adm) liberarGarcom(b.dataset.id, false); break;
+    case "libTodos": if (adm) { const ops = opsLiberarTodos(); if (ops.length) gravar(ops, "Garçons liberados") } break;
+    case "rmGarcom": if (adm) gravar([{ op: "set", p: "dados/garcons", d: { [b.dataset.id]: DEL } }], "Tirado da lista"); break;
     case "bloqTodos": if (adm) { const ops = opsBloquearTodos(); if (ops.length) gravar(ops, "Todos os celulares dos garçons foram bloqueados") } break;
     case "mais": mudarQtd(S.open, b.dataset.id, 1); break;
     case "menos": mudarQtd(S.open, b.dataset.id, -1); break;
