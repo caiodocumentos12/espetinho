@@ -88,10 +88,10 @@ const S = {
   draft: null, aj: null, peso: null, estForm: null, ultimo: null, err: "", pendente: false, conectado: true,
   ponto: "", obs: "", editObs: null, obsEditVal: undefined, sabor: null, cliForm: null,
   caixaForm: null, rel: { de: hoje(), ate: hoje(), dados: null, carregando: false },
-  pin: { v: "", v2: "", etapa: 1, erro: "" }, avisos: [], consumosHoje: [], funcForm: "", rank: { de: "", ate: "", dados: null, carregando: false },
+  pin: { v: "", v2: "", etapa: 1, erro: "" }, garcons: null, avisos: [], consumosHoje: [], funcForm: "", rank: { de: "", ate: "", dados: null, carregando: false },
   login: { modo: "entrar", email: "", senha: "", senha2: "", erro: "", ok: "", ocupado: false },
 };
-const desligar = { loja: null, abertas: null, estoque: null, logo: null, turno: null, hoje: null, fechadas: null, cxmov: null, consumo: null };
+const desligar = { garcons: null, loja: null, abertas: null, estoque: null, logo: null, turno: null, hoje: null, fechadas: null, cxmov: null, consumo: null };
 
 const ehCaixa = () => S.papel === "caixa" && S.caixaLiberado;
 const setorDoAparelho = () => SETORES[S.papel] ? S.papel : "";
@@ -612,7 +612,7 @@ async function fecharTurno() {
   const reg = { dia: diaDe(t.abertoEm), abertoEm: t.abertoEm, fechadoEm: Date.now(), fundo: t.fundo || 0, abriu: t.por || "", fechou: S.nome || "",
     vendas: f.res.por, total: f.res.total, atendimentos: f.res.n, taxa: f.res.taxa, couvert: f.res.couvert, desconto: f.res.desconto,
     sangria: f.sangria, reforco: f.reforco, esperado: f.esperado, contado: cent(contado), diferenca: cent(contado - f.esperado) };
-  gravar([{ op: "set", p: "turnos/" + uid(), d: reg }, { op: "set", p: "dados/turno", d: { aberto: false, fechadoEm: Date.now() } }]);
+  gravar([{ op: "set", p: "turnos/" + uid(), d: reg }, { op: "set", p: "dados/turno", d: { aberto: false, fechadoEm: Date.now() } }, ...(usaLiberacao() ? opsBloquearTodos() : [])]);
   S.caixaForm = null; render();
   imprimirFechamento(reg);
   setTimeout(() => banco.backup && banco.backup("fechamento").catch(() => { }), 1500);
@@ -628,18 +628,83 @@ async function hashPin(pin) {
 const LIBERADO_HORAS = 14;
 function caixaJaLiberado() { const t = +lerLocal("me_caixa_ate") || 0; return t > Date.now() }
 
-/* ---------- garçom só trabalha com o caixa aberto (igual na Bombom) ---------- */
-// O caixa abre o caixa no começo do expediente e os celulares dos garçons funcionam.
-// Fechou o caixa, os garçons ficam travados até o caixa abrir de novo.
-const garcomTravado = () => S.papel === "garcom" && usaLiberacao() && !(S.turno && S.turno.aberto);
+/* ---------- liberação dos garçons pelo caixa ---------- */
+// Cada celular de atendente pede liberação; só lança pedidos depois que o caixa toca em Liberar.
+// A liberação vale até o fim do dia do espetinho (5h da manhã) ou até o caixa bloquear / fechar o caixa.
+const regGarcom = id => (S.garcons || {})[id];
+const liberadoAqui = () => { const g = regGarcom(APARELHO); return !!(g && g.ok && g.dia === hoje()) };
+const garcomTravado = () => S.papel === "garcom" && usaLiberacao() && !liberadoAqui();
+let pedidoEnviado = "";
+function pedirLiberacao(forcar) {
+  if (S.garcons == null) return; // ainda carregando
+  const g = regGarcom(APARELHO); const chave = hoje() + "|" + (S.nome || "");
+  if (!forcar && g && g.dia === hoje() && (g.nome || "") === (S.nome || "")) return;
+  if (!forcar && pedidoEnviado === chave) return;
+  pedidoEnviado = chave;
+  gravar([{ op: "set", p: "dados/garcons", d: { [APARELHO]: { nome: S.nome || "", papel: S.papel || "garcom", pediu: Date.now(), dia: hoje(), ok: false, por: "" } } }]);
+}
+function liberarGarcom(id, ok) {
+  gravar([{ op: "set", p: "dados/garcons", d: { [id]: { ok: !!ok, dia: hoje(), por: S.nome || "", em: Date.now() } } }], ok ? "Celular liberado" : "Celular bloqueado");
+}
+function opsBloquearTodos() {
+  const d = {};
+  for (const [id, g] of Object.entries(S.garcons || {})) { if (g && g.dia !== hoje() && !g.ok) d[id] = DEL; else if (g && g.ok) d[id] = { ok: false, em: Date.now(), por: S.nome || "" } }
+  return Object.keys(d).length ? [{ op: "set", p: "dados/garcons", d }] : [];
+}
+/* situação de um celular: "lib" liberado, "pede" pedindo liberação, "bloq" bloqueado */
+const sitGarcom = g => !g ? "bloq" : g.ok && g.dia === hoje() ? "lib" : g.dia === hoje() && g.pediu && g.pediu > (g.em || 0) ? "pede" : "bloq";
+const todosGarcons = () => Object.entries(S.garcons || {}).filter(([, g]) => g && typeof g === "object").map(([id, g]) => ({ id, ...g, sit: sitGarcom(g) }))
+  .sort((a, b) => ({ pede: 0, lib: 1, bloq: 2 }[a.sit] - { pede: 0, lib: 1, bloq: 2 }[b.sit]) || (a.nome || "").localeCompare(b.nome || ""));
+function opsLiberarTodos() {
+  const d = {};
+  for (const g of todosGarcons()) if (g.sit !== "lib" && g.dia === hoje()) d[g.id] = { ok: true, dia: hoje(), por: S.nome || "", em: Date.now() };
+  return Object.keys(d).length ? [{ op: "set", p: "dados/garcons", d }] : [];
+}
+function chipCelulares() {
+  if (!ehCaixa() || !usaLiberacao() || S.garcons == null) return "";
+  const L = todosGarcons(); const uso = L.filter(g => g.sit === "lib").length, pede = L.filter(g => g.sit === "pede").length;
+  return `<button class="chip cel-chip${pede ? " pede" : ""}" data-act="celAbrir"><svg><use href="#i-celular"/></svg>Celulares <b class="num">${uso} em uso</b>${pede ? `<b class="num pd">${pede} pedindo</b>` : ""}</button>`;
+}
+function modalCelulares() {
+  if (!S.celModal || !ehCaixa()) return "";
+  const L = todosGarcons().filter(g => g.dia === hoje());
+  const papel = g => ({ garcom: "Garçom" })[g.papel] || "Garçom";
+  return `<div class="veu" data-act="celFechar"></div>
+  <section class="cel-modal cartao" role="dialog" aria-label="Celulares dos funcionários">
+    <button class="fechar" data-act="celFechar" aria-label="Fechar">×</button>
+    <h2>Celulares dos funcionários</h2>
+    <p class="cel-dica">Toque em <b>Bloquear agora</b> e o celular para na hora: o funcionário não consegue mais lançar nada até o caixa liberar de novo.</p>
+    <div class="cel-caixa"><h3>Celulares de hoje <span class="cel-n num">${L.length}</span></h3>
+    ${L.length ? L.map(g => `<div class="cel-l"><div><b>${esc(g.nome || "Sem nome")}</b>
+        <small>${papel(g)}${g.pediu ? " · pediu às " + hora(g.pediu) : ""}</small>
+        <small class="${g.sit}">${g.sit === "lib" ? "Liberado por " + esc((g.por || "caixa").toUpperCase()) : g.sit === "pede" ? "Esperando liberação" : "Bloqueado" + (g.por ? " por " + esc(g.por.toUpperCase()) : "")}</small></div>
+      ${g.sit === "lib" ? `<button class="btn perigo" data-act="bloqGarcom" data-id="${esc(g.id)}">Bloquear agora</button>` : `<button class="btn ouro" data-act="libGarcom" data-id="${esc(g.id)}">Liberar</button>`}</div>`).join("")
+      : `<p class="mini" style="text-align:center">Nenhum celular hoje. Quando o garçom abrir o aplicativo, ele aparece aqui para você liberar.</p>`}</div>
+  </section>`;
+}
+const garconsHoje = () => Object.entries(S.garcons || {}).filter(([, g]) => g && g.dia === hoje()).map(([id, g]) => ({ id, ...g })).sort((a, b) => (a.nome || "").localeCompare(b.nome || ""));
 function telaAguardando() {
+  pedirLiberacao();
+  const g = regGarcom(APARELHO);
   return `<div class="login-fundo"><div class="login cartao">
     ${S.logo ? `<img class="login-logo" src="${S.logo}" alt="">` : `<svg class="login-marca" viewBox="0 0 24 24"><use href="#i-caixa"/></svg>`}
-    <h2>Caixa fechado</h2>
-    <p>${S.nome ? `Olá, <b>${esc(S.nome)}</b>. ` : ""}Os pedidos só podem ser lançados com o <b>caixa aberto</b>. Assim que o caixa abrir, este celular libera sozinho.</p>
-    ${!S.online ? `<div class="aviso perigo" style="margin:0"><span>Sem internet. Conecte o celular para ver quando o caixa abrir.</span></div>` : ""}
+    <h2>Aguardando o caixa</h2>
+    <p>${S.nome ? `Olá, <b>${esc(S.nome)}</b>. ` : ""}Este celular só lança pedidos depois que o <b>caixa liberar</b>.</p>
+    <div class="aviso amarelo" style="margin:0"><span>${S.garcons == null ? "Conferindo…" : sitGarcom(g) === "pede" ? "Pedido enviado. Peça para o caixa tocar em <b>Liberar</b>." : g && g.dia === hoje() && g.em ? "O caixa bloqueou este celular. Toque em <b>Pedir liberação</b>." : "Enviando o pedido para o caixa…"}</span></div>
+    ${!S.online ? `<div class="aviso perigo" style="margin:0"><span>Sem internet. O caixa só recebe o pedido quando a internet voltar.</span></div>` : ""}
+    <button class="btn ouro bloco" data-act="pedirLib">Pedir liberação</button>
     <button class="btn limpo bloco" data-act="trocarPapel">Trocar função ou nome</button>
   </div></div>`;
+}
+function blocoGarcons(soPedidos) {
+  if (!ehCaixa() || !usaLiberacao() || S.garcons == null) return "";
+  const L = garconsHoje().map(g => ({ ...g, sit: sitGarcom(g) })); const pend = L.filter(g => g.sit === "pede");
+  if (soPedidos) return pend.map(g => `<div class="aviso amarelo"><span><b>${esc(g.nome || "Atendente sem nome")}</b> está pedindo para usar o aplicativo.</span><button class="btn peq ouro" data-act="libGarcom" data-id="${esc(g.id)}">Liberar</button></div>`).join("");
+  return `<div class="cartao garcons"><div class="garcons-topo"><b>Celulares dos garçons</b><button class="btn peq" data-act="view" data-v="garcons">Abrir painel</button><small>Só lançam pedidos depois que você libera. Vale até o fim do dia ou até fechar o caixa.</small>
+    ${L.some(g => g.sit === "lib") ? `<button class="btn peq limpo" data-act="bloqTodos">Bloquear todos</button>` : ""}</div>
+    ${L.length ? L.map(g => `<div class="garcom-l"><span class="pt ${g.sit === "lib" ? "ok" : g.sit === "pede" ? "esp" : "bl"}"></span><b>${esc(g.nome || "Sem nome")}</b><small>${g.sit === "lib" ? "Liberado" + (g.em ? " às " + hora(g.em) : "") : g.sit === "pede" ? "Pedindo liberação" + (g.pediu ? " desde " + hora(g.pediu) : "") : "Bloqueado"}</small>
+      ${g.sit === "lib" ? `<button class="btn peq" data-act="bloqGarcom" data-id="${esc(g.id)}">Bloquear</button>` : `<button class="btn peq ouro" data-act="libGarcom" data-id="${esc(g.id)}">Liberar</button>`}</div>`).join("")
+      : `<p class="mini" style="margin:6px 0 0">Nenhum garçom pediu hoje. Quando o garçom abrir o aplicativo, o pedido aparece aqui.</p>`}</div>`;
 }
 
 /* ---------- conexão com a nuvem ---------- */
@@ -657,8 +722,9 @@ function ouvirLoja() {
     estadoConexao(meta); verificarProntos(); render();
   });
   desligar.estoque = banco.ouvirDoc("dados/estoque", d => { S.estoque = d || {}; render() });
+  S.garcons = null; desligar.garcons = banco.ouvirDoc("dados/garcons", d => { S.garcons = d || {}; if (garcomTravado()) { S.open = null } render() });
   desligar.logo = banco.ouvirDoc("dados/logo", d => { S.logo = d && d.img ? d.img : null; marca(); render() });
-  desligar.turno = banco.ouvirDoc("dados/turno", d => { S.turno = d; S.turnoOk = true; render() });
+  desligar.turno = banco.ouvirDoc("dados/turno", d => { S.turno = d; render() });
   desligar.haver = banco.ouvirDoc("dados/haver", d => { S.haver = d || {}; render() });
   desligar.hoje = banco.ouvirColecao("fechadas", [["dia", "==", hoje()]], lista => { S.fechadasHoje = lista; if (S.dia === hoje()) S.fechadas = lista.slice().sort((a, b) => b.fechadaEm - a.fechadaEm); render() });
   desligar.consumo = banco.ouvirColecao("consumos", [["dia", "==", hoje()]], lista => { S.consumosHoje = lista; render() });
@@ -905,7 +971,7 @@ function viewGrade(tipo) {
   const aberto = abertas.reduce((s, c) => s + totalDe(c), 0);
   return `<div class="resumo"><span class="chip"><b class="num">${abertas.length}</b> abertas</span>
     <span class="chip"><b class="num">${conta}</b> pediram a conta</span>${ehCaixa() ? `<span class="chip"><b class="num">${brl(aberto)}</b> em aberto</span>` : ""}
-    <span class="legenda chip" style="border-style:dashed"><span><i style="--c:var(--line2)"></i>Livre</span><span><i style="--c:var(--occ)"></i>Ocupada</span><span><i style="--c:var(--conta)"></i>Conta</span></span></div>
+    ${chipCelulares()}<span class="legenda chip" style="border-style:dashed"><span><i style="--c:var(--line2)"></i>Livre</span><span><i style="--c:var(--occ)"></i>Ocupada</span><span><i style="--c:var(--conta)"></i>Conta</span></span></div>
   ${S.ultimo && ehCaixa() ? `<div class="ultima cartao"><span>Última conta: <b>${nomeTipo(S.ultimo.tipo)} ${S.ultimo.n}</b> · <b class="num">${brl(S.ultimo.total)}</b> no ${esc(S.ultimo.pagamento)}${S.ultimo.troco > 0 ? ` · troco <b class="num">${brl(S.ultimo.troco)}</b>` : ""}</span>
     <button class="btn peq" data-act="printUlt">Imprimir cupom</button><button class="btn limpo peq" data-act="limparUlt">Dispensar</button></div>` : ""}
   ${grade(tipo)}`;
@@ -1229,8 +1295,8 @@ function viewConfig() {
   <section class="cartao bloco"><h3>Garçons e estoque</h3>
     <label class="ck-taxa"><input type="checkbox" id="aj-mostrarEstoque" ${a.mostrarEstoque ? "checked" : ""}> Mostrar a quantidade do estoque na tela do garçom e travar o que estiver esgotado</label>
     <p class="mini">Vale para os produtos com "Controlar" marcado no Cardápio. A quantidade muda na hora em todos os celulares.</p>
-    <label class="ck-taxa"><input type="checkbox" id="aj-garcomLiberacao" ${a.garcomLiberacao ? "checked" : ""}> O garçom só usa o aplicativo com o caixa aberto</label>
-    <p class="mini">Abriu o caixa, os celulares dos garçons funcionam. Fechou o caixa, eles travam até abrir de novo.</p>
+    <label class="ck-taxa"><input type="checkbox" id="aj-garcomLiberacao" ${a.garcomLiberacao ? "checked" : ""}> O garçom só usa o aplicativo depois que o caixa liberar</label>
+    <p class="mini">O pedido aparece em "Celulares" no Salão do caixa. Vale até o fim do dia; ao fechar o caixa, todos os garçons são bloqueados.</p>
     <button class="btn ouro" data-act="salvarAjustes">Salvar</button></section>
 
   <section class="cartao bloco"><h3>Happy hour</h3>
@@ -1390,7 +1456,7 @@ function render() {
   if (!S.lojaPronta) return telaCheia(`<div class="login-fundo"><div class="login cartao"><svg class="login-marca" viewBox="0 0 48 48"><use href="#i-marca"/></svg><h2>${NOME_APP}</h2><p>${S.err ? esc(S.err) : "Abrindo os dados do espetinho…"}</p>${S.err ? `<button class="btn limpo bloco" data-act="sairConta">Sair da conta</button>` : ""}</div></div>`);
   if (!S.papel) return telaCheia(telaPapel());
   if (S.papel === "caixa" && !S.caixaLiberado) return telaCheia(telaPin());
-  if (S.turnoOk && garcomTravado()) { S.open = null; return telaCheia(telaAguardando()) }
+  if (garcomTravado()) { S.open = null; return telaCheia(telaAguardando()) }
   document.body.classList.remove("bloqueado");
   document.getElementById("loginRoot").innerHTML = "";
   document.documentElement.dataset.modo = modo();
@@ -1425,8 +1491,8 @@ function render() {
   const vSetor = SETOR_DA_VIEW[S.view];
   h += vSetor ? viewSetor(vSetor) : ({ mesas: () => viewGrade("mesa"), fichas: () => viewGrade("ficha"), caixa: viewCaixa, relatorios: viewRelatorios, estoque: viewEstoque, cardapio: viewCardapio, config: viewConfig, func: viewFunc })[S.view]();
   document.getElementById("app").innerHTML = h;
-  document.getElementById("panelRoot").innerHTML = painel();
-  document.body.style.overflow = S.open ? "hidden" : "";
+  document.getElementById("panelRoot").innerHTML = painel() + modalCelulares();
+  document.body.style.overflow = S.open || S.celModal ? "hidden" : "";
   if (aid) { const el = document.getElementById(aid); if (el) { el.focus(); if (sel) try { el.setSelectionRange(sel[0], sel[1]) } catch (e) { } } }
 }
 function sincronia() {
@@ -1451,6 +1517,14 @@ document.addEventListener("click", async e => {
     case "abrir": S.open = b.dataset.k; render(); break;
     case "fechar": fecharPainel(); break;
     case "add": { const p = prod(b.dataset.pid); if (p) lancar(p); break }
+    case "pedirLib": pedirLiberacao(true); toast("Pedido enviado para o caixa"); render(); break;
+    case "libGarcom": if (adm) liberarGarcom(b.dataset.id, true); break;
+    case "bloqGarcom": if (adm) liberarGarcom(b.dataset.id, false); break;
+    case "celAbrir": S.celModal = true; render(); break;
+    case "celFechar": S.celModal = false; render(); break;
+    case "libTodos": if (adm) { const ops = opsLiberarTodos(); if (ops.length) gravar(ops, "Garçons liberados") } break;
+    case "rmGarcom": if (adm) gravar([{ op: "set", p: "dados/garcons", d: { [b.dataset.id]: DEL } }], "Tirado da lista"); break;
+    case "bloqTodos": if (adm) { const ops = opsBloquearTodos(); if (ops.length) gravar(ops, "Todos os celulares dos garçons foram bloqueados") } break;
     case "mais": mudarQtd(S.open, b.dataset.id, 1); break;
     case "menos": mudarQtd(S.open, b.dataset.id, -1); break;
     case "remover": removerItem(S.open, b.dataset.id); break;
