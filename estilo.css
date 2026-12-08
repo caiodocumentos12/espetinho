@@ -522,3 +522,17 @@ button,a,input,select,textarea,label{touch-action:manipulation}
 .parciais .x{border:0;background:transparent;font-size:18px;cursor:pointer;color:var(--muted);padding:0 4px}
 .parciais .falta-p{border-top:1px solid var(--line);padding-top:6px;margin-top:2px;font-weight:700}
 .parcial-form{padding:14px;margin:8px 0;display:flex;flex-direction:column;gap:8px}
+
+/* 2.7 — estoque na fichinha do garçom e liberação dos garçons */
+.prod .est-q{font-style:normal;font-size:11px;font-weight:700;color:var(--ok);margin-top:auto}
+.prod .est-q.baixo{color:var(--aviso)}
+.prod.esgotado{opacity:.6;background:var(--perigo-soft);border-color:var(--perigo);cursor:not-allowed}
+.prod.esgotado b,.prod.esgotado span{color:var(--muted)}
+.prod .est-q.zero{color:#fff;background:var(--perigo);border-radius:6px;padding:2px 6px;align-self:flex-start;letter-spacing:.04em}
+.garcons{padding:12px 14px;margin-bottom:14px;display:flex;flex-direction:column;gap:8px}
+.garcons-topo{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.garcons-topo small{color:var(--muted);flex:1;min-width:200px}
+.garcom-l{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}
+.garcom-l small{color:var(--muted);flex:1}
+.garcom-l .pt{width:10px;height:10px;border-radius:50%;background:var(--aviso)}
+.garcom-l .pt.ok{background:var(--ok)}
