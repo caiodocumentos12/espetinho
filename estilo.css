@@ -547,3 +547,14 @@ button,a,input,select,textarea,label{touch-action:manipulation}
 .cel-l small{display:block;color:var(--muted);font-size:13px}
 .cel-l small.lib{color:var(--ok)} .cel-l small.pede{color:var(--aviso);font-weight:700} .cel-l small.bloq{color:var(--perigo)}
 .cel-l .btn{white-space:nowrap}
+/* 2.8 — Mais Delivery à parte no caixa */
+.md-bloco{padding:16px;margin:4px 0 16px;border-left:4px solid var(--aviso)}
+.md-cab{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:12px}
+.md-cab h3{margin:0}
+.md-cab small{color:var(--muted)}
+.md-kpis{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.md-kpis>div{background:var(--surface2);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.md-kpis>div.dest{background:var(--aviso-soft)}
+.md-kpis small{color:var(--muted);font-size:12px}
+.md-kpis b{font-size:22px}
+.md-kpis span{color:var(--muted);font-size:12px}
