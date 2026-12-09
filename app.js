@@ -118,6 +118,8 @@ const usaLiberacao = () => { const v = cfg().garcomLiberacao; return v == null ?
 /* Mais Delivery: forma de pagamento que fica à parte do caixa (o app paga toda segunda-feira) */
 const MD = "Mais Delivery";
 const usaMaisDelivery = () => { const v = cfg().maisDelivery; return v == null ? ehEmporio() : !!v };
+/* Cores das mesas: verde = livre, vermelha = ocupada */
+const usaCoresMesa = () => { const v = cfg().coresMesa; return v == null ? ehEmporio() : !!v };
 const formasPag = () => usaMaisDelivery() ? [...FORMAS, MD] : FORMAS;
 const segundaDe = iso => { const [a, m, d] = iso.split("-").map(Number); const dt = new Date(a, m - 1, d); dt.setDate(dt.getDate() - (dt.getDay() + 6) % 7); return dataISO(dt) };
 let mdCarregando = 0;
@@ -982,7 +984,7 @@ function grade(tipo) {
   let h = "";
   for (let n = 1; n <= qtd; n++) {
     const c0 = S.abertas[tipo + "-" + n]; const its = itensDe(c0); const c = its.length ? c0 : null;
-    const st = !c ? "" : c.status === "conta" ? "conta" : "occ";
+    const st = !c ? "livre" : c.status === "conta" ? "conta" : "occ";
     const preparo = its.reduce((s, i) => s + pendente(i), 0);
     h += `<button class="mesa ${st}" data-act="abrir" data-k="${tipo}-${n}" aria-label="${nomeTipo(tipo)} ${n}">
       <span class="rot">${!c ? (c0 && c0.cliente ? "Aguardando" : "Livre") : c.status === "conta" ? "Conta" : "Ocupada"}</span><span class="n num">${n}</span>
@@ -990,7 +992,7 @@ function grade(tipo) {
       ${!c && c0 && c0.cliente ? `<span class="cli">${esc(c0.cliente)}</span>` : ""}
       ${preparo ? `<span class="brasa-tag" title="Itens em preparo"><svg><use href="#i-panela"/></svg>${preparo}</span>` : ""}</button>`;
   }
-  return h ? `<div class="grade">${h}</div>` : `<div class="vazio">Nenhuma ${tipo === "mesa" ? "mesa" : "comanda de balcão"} configurada. Ajuste a quantidade em Ajustes.</div>`;
+  return h ? `<div class="grade${usaCoresMesa() ? " cores" : ""}">${h}</div>` : `<div class="vazio">Nenhuma ${tipo === "mesa" ? "mesa" : "comanda de balcão"} configurada. Ajuste a quantidade em Ajustes.</div>`;
 }
 function viewGrade(tipo) {
   const abertas = Object.values(S.abertas).filter(c => c.tipo === tipo && itensDe(c).length);
@@ -998,7 +1000,7 @@ function viewGrade(tipo) {
   const aberto = abertas.reduce((s, c) => s + totalDe(c), 0);
   return `<div class="resumo"><span class="chip"><b class="num">${abertas.length}</b> abertas</span>
     <span class="chip"><b class="num">${conta}</b> pediram a conta</span>${ehCaixa() ? `<span class="chip"><b class="num">${brl(aberto)}</b> em aberto</span>` : ""}
-    ${chipCelulares()}<span class="legenda chip" style="border-style:dashed"><span><i style="--c:var(--line2)"></i>Livre</span><span><i style="--c:var(--occ)"></i>Ocupada</span><span><i style="--c:var(--conta)"></i>Conta</span></span></div>
+    ${chipCelulares()}<span class="legenda chip" style="border-style:dashed"><span><i style="--c:${usaCoresMesa() ? "var(--livre-cor)" : "var(--line2)"}"></i>Livre</span><span><i style="--c:${usaCoresMesa() ? "var(--ocup-cor)" : "var(--occ)"}"></i>Ocupada</span><span><i style="--c:var(--conta)"></i>Conta</span></span></div>
   ${S.ultimo && ehCaixa() ? `<div class="ultima cartao"><span>Última conta: <b>${nomeTipo(S.ultimo.tipo)} ${S.ultimo.n}</b> · <b class="num">${brl(S.ultimo.total)}</b> no ${esc(S.ultimo.pagamento)}${S.ultimo.troco > 0 ? ` · troco <b class="num">${brl(S.ultimo.troco)}</b>` : ""}</span>
     <button class="btn peq" data-act="printUlt">Imprimir cupom</button><button class="btn limpo peq" data-act="limparUlt">Dispensar</button></div>` : ""}
   ${grade(tipo)}`;
@@ -1290,7 +1292,7 @@ function viewCardapio() {
 function viewConfig() {
   const c = cfg();
   if (!S.aj) S.aj = { nome: c.nome || "", numMesas: c.numMesas, numFichas: c.numFichas, taxaServico: String(c.taxaServico || 0).replace(".", ","), couvert: c.couvert ? moedaTxt(c.couvert) : "", couvertAuto: !!c.couvertAuto,
-    inicioNoite: String(inicioNoite()), mostrarEstoque: usaEsgotado(), garcomLiberacao: usaLiberacao(), maisDelivery: usaMaisDelivery(), happyAtivo: !!c.happy.ativo, happyIni: c.happy.ini, happyFim: c.happy.fim, happyDias: [...(c.happy.dias || [])], pixChave: c.pix.chave || "", pixNome: c.pix.nome || "", pixCidade: c.pix.cidade || "" };
+    inicioNoite: String(inicioNoite()), mostrarEstoque: usaEsgotado(), garcomLiberacao: usaLiberacao(), maisDelivery: usaMaisDelivery(), coresMesa: usaCoresMesa(), happyAtivo: !!c.happy.ativo, happyIni: c.happy.ini, happyFim: c.happy.fim, happyDias: [...(c.happy.dias || [])], pixChave: c.pix.chave || "", pixNome: c.pix.nome || "", pixCidade: c.pix.cidade || "" };
   const a = S.aj;
   const l = licenca(); const sup = M.suporte || {};
   const licTxt = l.modo === "licenca" ? `Ativa até <b>${dataBR(l.validade)}</b>` : l.modo === "teste" ? `Período de teste até <b>${dataBR(l.validade)}</b> · ${l.dias} dia(s)` : `<b style="color:var(--perigo)">Vencida</b>${l.validade ? " em " + dataBR(l.validade) : ""}`;
@@ -1327,6 +1329,7 @@ function viewConfig() {
     <label class="ck-taxa"><input type="checkbox" id="aj-garcomLiberacao" ${a.garcomLiberacao ? "checked" : ""}> O garçom só usa o aplicativo depois que o caixa liberar</label>
     <p class="mini">O pedido aparece em "Celulares" no Salão do caixa. Vale até o fim do dia; ao fechar o caixa, todos os garçons são bloqueados.</p>
     <label class="ck-taxa"><input type="checkbox" id="aj-maisDelivery" ${a.maisDelivery ? "checked" : ""}> Forma de pagamento Mais Delivery (fica à parte do caixa)</label>
+    <label class="ck-taxa"><input type="checkbox" id="aj-coresMesa" ${a.coresMesa ? "checked" : ""}> Mesas coloridas: verde = livre, vermelha = ocupada</label>
     <p class="mini">Aparece na hora de receber a conta. O valor fica separado no caixa, com o total da semana para conferir o pagamento de segunda.</p>
     <button class="btn ouro" data-act="salvarAjustes">Salvar</button></section>
 
@@ -1720,7 +1723,7 @@ function salvarAjustes() {
     nome: String(a.nome || "").slice(0, 80),
     numMesas: Math.min(200, Math.max(0, parseInt(a.numMesas) || 0)), numFichas: Math.min(500, Math.max(0, parseInt(a.numFichas) || 0)),
     taxaServico: Math.min(30, Math.max(0, num(a.taxaServico) || 0)), inicioNoite: Math.min(23, Math.max(6, parseInt(a.inicioNoite) || 17)), couvert: Math.max(0, num(a.couvert) || 0), couvertAuto: !!a.couvertAuto,
-    mostrarEstoque: !!a.mostrarEstoque, garcomLiberacao: !!a.garcomLiberacao, maisDelivery: !!a.maisDelivery,
+    mostrarEstoque: !!a.mostrarEstoque, garcomLiberacao: !!a.garcomLiberacao, maisDelivery: !!a.maisDelivery, coresMesa: !!a.coresMesa,
     happy: { ativo: !!a.happyAtivo, ini: a.happyIni || "17:00", fim: a.happyFim || "20:00", dias: a.happyDias.slice().sort() },
     pix: { chave: String(a.pixChave || "").trim(), nome: String(a.pixNome || "").trim(), cidade: String(a.pixCidade || "").trim() },
   } } }], "Ajustes salvos");
@@ -1756,6 +1759,7 @@ document.addEventListener("input", e => {
   else if (t.id === "aj-mostrarEstoque" && S.aj) { S.aj.mostrarEstoque = t.checked }
   else if (t.id === "aj-garcomLiberacao" && S.aj) { S.aj.garcomLiberacao = t.checked }
   else if (t.id === "aj-maisDelivery" && S.aj) { S.aj.maisDelivery = t.checked }
+  else if (t.id === "aj-coresMesa" && S.aj) { S.aj.coresMesa = t.checked }
   else if (t.dataset.aj && S.aj) S.aj[t.dataset.aj] = t.value;
   else if (t.dataset.p != null && S.draft) {
     const p = S.draft[+t.dataset.p]; const k = t.dataset.k;

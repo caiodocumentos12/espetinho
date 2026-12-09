@@ -558,3 +558,15 @@ button,a,input,select,textarea,label{touch-action:manipulation}
 .md-kpis small{color:var(--muted);font-size:12px}
 .md-kpis b{font-size:22px}
 .md-kpis span{color:var(--muted);font-size:12px}
+
+/* ---------- cores das mesas (Empório): verde = livre, vermelha = ocupada ---------- */
+:root{--livre-cor:#1E8E4A;--livre-soft:#DFF3E6;--ocup-cor:#C62828;--ocup-soft:#FBE3E1}
+.grade.cores .mesa.livre{border-color:var(--livre-cor);background:var(--livre-soft)}
+.grade.cores .mesa.livre::before{background:var(--livre-cor)}
+.grade.cores .mesa.livre .rot,.grade.cores .mesa.livre .n{color:var(--livre-cor)}
+.grade.cores .mesa.occ{border-color:var(--ocup-cor);background:var(--ocup-soft)}
+.grade.cores .mesa.occ::before{background:var(--ocup-cor)}
+.grade.cores .mesa.occ .rot,.grade.cores .mesa.occ .n{color:var(--ocup-cor)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--livre-soft:#123222;--ocup-soft:#3D1616;--livre-cor:#4CC97F;--ocup-cor:#F26B6B}}
+
+:root[data-theme="dark"]{--livre-soft:#123222;--ocup-soft:#3D1616;--livre-cor:#4CC97F;--ocup-cor:#F26B6B}
