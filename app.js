@@ -9,7 +9,7 @@
    ===================================================================== */
 import { abrirBanco, INC, DEL } from "./banco.js";
 
-const VERSAO = "2.7";
+const VERSAO = "2.8";
 const NOME_APP = "Mestre Espetinho";
 const M = window.MESTRE || {};
 const PONTOS = ["Mal passado", "Ao ponto", "Bem passado"];
@@ -115,6 +115,32 @@ const prod = pid => (cfg().produtos || []).find(p => p.id === pid);
 const ehEmporio = () => /emp[oó]rio/i.test(cfg().nome || "");
 const usaEsgotado = () => { const v = cfg().mostrarEstoque; return v == null ? ehEmporio() : !!v };
 const usaLiberacao = () => { const v = cfg().garcomLiberacao; return v == null ? ehEmporio() : !!v };
+/* Mais Delivery: forma de pagamento que fica à parte do caixa (o app paga toda segunda-feira) */
+const MD = "Mais Delivery";
+const usaMaisDelivery = () => { const v = cfg().maisDelivery; return v == null ? ehEmporio() : !!v };
+const formasPag = () => usaMaisDelivery() ? [...FORMAS, MD] : FORMAS;
+const segundaDe = iso => { const [a, m, d] = iso.split("-").map(Number); const dt = new Date(a, m - 1, d); dt.setDate(dt.getDate() - (dt.getDay() + 6) % 7); return dataISO(dt) };
+let mdCarregando = 0;
+async function carregarMdSemanas() {
+  if (!usaMaisDelivery() || mdCarregando > Date.now() - 60000) return;
+  mdCarregando = Date.now();
+  const seg = segundaDe(hoje()), segAnt = somaDias(seg, -7);
+  try {
+    const regs = await banco.lerColecao("fechadas", [["dia", ">=", segAnt]]);
+    const soma = (de, ate) => { let v = 0, n = 0; for (const r of regs) if (r.dia >= de && r.dia <= ate) { const x = formasDe(r).filter(p => p.forma === MD).reduce((s, p) => s + p.valor, 0); if (x) { v += x; n++ } } return { v: cent(v), n } };
+    S.mdSemanas = { seg, segAnt, atual: soma(seg, somaDias(seg, 6)), passada: soma(segAnt, somaDias(segAnt, 6)) };
+  } catch (e) { S.mdSemanas = null }
+  render();
+}
+function blocoMaisDelivery(res) {
+  if (!usaMaisDelivery()) return "";
+  if (!S.mdSemanas || S.mdSemanas.seg !== segundaDe(hoje())) setTimeout(carregarMdSemanas, 0);
+  const W = S.mdSemanas;
+  return `<section class="cartao md-bloco"><div class="md-cab"><h3>Mais Delivery</h3><small>Fica à parte: não entra no dinheiro da gaveta nem no total recebido. O Mais Delivery paga toda segunda-feira.</small></div>
+    <div class="md-kpis"><div><small>${S.dia === hoje() ? "Hoje" : dataBR(S.dia)}</small><b class="num">${brl(res.md)}</b><span>${res.mdN} pedido(s)</span></div>
+    ${W ? `<div class="dest"><small>Esta semana (desde segunda ${dataBR(W.seg).slice(0, 5)})</small><b class="num">${brl(W.atual.v)}</b><span>${W.atual.n} pedido(s) · recebe na segunda ${dataBR(somaDias(W.seg, 7)).slice(0, 5)}</span></div>
+    <div><small>Semana passada (${dataBR(W.segAnt).slice(0, 5)} a ${dataBR(somaDias(W.segAnt, 6)).slice(0, 5)})</small><b class="num">${brl(W.passada.v)}</b><span>${W.passada.n} pedido(s) · a receber na segunda ${dataBR(W.seg).slice(0, 5)}</span></div>` : `<div><small>Semana</small><b class="num">…</b><span>carregando</span></div>`}</div></section>`;
+}
 const qtdEstoque = p => S.estoque[String(p.id).split("~")[0]] || 0;
 /* devolve a mensagem se não der para lançar essa quantidade (null = pode) */
 function faltaEstoque(p, qtd = 1) {
@@ -576,7 +602,8 @@ function resumoVendas(regs) {
     total += r.total; taxa += r.taxa || 0; couvert += r.couvert || 0; desconto += r.desconto || 0;
     for (const p of formasDe(r)) por[p.forma] = cent((por[p.forma] || 0) + p.valor);
   }
-  return { por, total: cent(total), taxa: cent(taxa), couvert: cent(couvert), desconto: cent(desconto), n: regs.length };
+  const md = cent(por[MD] || 0), mdN = regs.filter(r => formasDe(r).some(p => p.forma === MD)).length;
+  return { por, total: cent(total), recebido: cent(total - md), md, mdN, taxa: cent(taxa), couvert: cent(couvert), desconto: cent(desconto), n: regs.length };
 }
 function abrirTurno() {
   const fundo = Math.max(0, num(S.caixaForm && S.caixaForm.v) || 0);
@@ -854,7 +881,7 @@ function livroCaixa(registros, titulo) {
   L.push("", csvCampo("RESUMO"));
   for (const [p, v] of Object.entries(res.por)) if (v) L.push([p, brlCsv(v)].map(csvCampo).join(";"));
   L.push(["Serviço (já somado)", brlCsv(res.taxa)].map(csvCampo).join(";"), ["Couvert (já somado)", brlCsv(res.couvert)].map(csvCampo).join(";"),
-    ["Descontos dados", brlCsv(res.desconto)].map(csvCampo).join(";"), ["TOTAL", brlCsv(res.total)].map(csvCampo).join(";"), ["Atendimentos", String(res.n)].map(csvCampo).join(";"));
+    ["Descontos dados", brlCsv(res.desconto)].map(csvCampo).join(";"), ...(res.md ? [["Recebido no caixa (sem Mais Delivery)", brlCsv(res.recebido)].map(csvCampo).join(";"), ["Mais Delivery (a receber)", brlCsv(res.md)].map(csvCampo).join(";")] : []), ["TOTAL", brlCsv(res.total)].map(csvCampo).join(";"), ["Atendimentos", String(res.n)].map(csvCampo).join(";"));
   return "﻿" + L.join("\r\n");
 }
 function baixar(nome, conteudo, tipo) {
@@ -1057,7 +1084,7 @@ function blocoTurno() {
     <tr class="tot"><td>Deveria ter na gaveta</td><td class="r num">${brl(f.esperado)}</td></tr></table>
     ${campo("Quanto tem de dinheiro na gaveta? (conte as notas e moedas)", "0,00")}
     ${f.v !== "" && num(f.v) >= 0 ? `<p class="dif ${cent(num(f.v) - f.esperado) === 0 ? "ok" : cent(num(f.v) - f.esperado) > 0 ? "sobra" : "falta"}">${cent(num(f.v) - f.esperado) === 0 ? "Bateu certinho" : cent(num(f.v) - f.esperado) > 0 ? "Sobrando " + brl(num(f.v) - f.esperado) : "Faltando " + brl(f.esperado - num(f.v))}</p>` : ""}
-    <p class="mini">Pix ${brl(f.res.por.Pix || 0)} · Débito ${brl(f.res.por["Débito"] || 0)} · Crédito ${brl(f.res.por["Crédito"] || 0)} · Total vendido ${brl(f.res.total)} em ${f.res.n} atendimento(s)</p>
+    <p class="mini">Pix ${brl(f.res.por.Pix || 0)} · Débito ${brl(f.res.por["Débito"] || 0)} · Crédito ${brl(f.res.por["Crédito"] || 0)}${f.res.md ? " · Mais Delivery " + brl(f.res.md) + " (à parte, recebe na segunda)" : ""} · Total vendido ${brl(f.res.total)} em ${f.res.n} atendimento(s)</p>
     <div class="linha"><button class="btn" data-act="cxCancelar">Voltar</button><button class="btn ouro" data-act="cxFechar">Fechar caixa e imprimir</button></div></div>`;
   return `<section class="cartao turno aberto"><div class="turno-cab"><div><h3>Caixa aberto</h3><p>Desde ${new Date(t.abertoEm).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${t.por ? " · " + esc(t.por) : ""} · fundo ${brl(t.fundo || 0)}${sang ? " · sangrias " + brl(sang) : ""}${ref ? " · reforços " + brl(ref) : ""}</p></div>
     ${f ? "" : `<div class="linha"><button class="btn peq" data-act="cxForm" data-t="fundo">Corrigir troco</button><button class="btn peq" data-act="cxForm" data-t="sangria">Sangria</button><button class="btn peq" data-act="cxForm" data-t="reforco">Reforço</button><button class="btn peq ouro" data-act="cxPreFechar">Fechar caixa</button></div>`}</div>${corpo}</section>`;
@@ -1069,7 +1096,7 @@ function imprimirResumo(regs) {
   <table>${Object.entries(res.por).filter(([, v]) => v).map(([p, v]) => `<tr><td>${esc(p)}</td><td class="r">${brl(v)}</td></tr>`).join("")}
   ${res.taxa > 0 ? `<tr><td>Taxa de serviço (já somada)</td><td class="r">${brl(res.taxa)}</td></tr>` : ""}${res.couvert > 0 ? `<tr><td>Couvert (já somado)</td><td class="r">${brl(res.couvert)}</td></tr>` : ""}${res.desconto > 0 ? `<tr><td>Descontos dados</td><td class="r">${brl(res.desconto)}</td></tr>` : ""}
   <tr><td>Atendimentos</td><td class="r">${res.n}</td></tr></table><hr>
-  <table><tr><td><b>TOTAL</b></td><td class="r"><b>${brl(res.total)}</b></td></tr></table><p class="c"><small>Não é documento fiscal</small></p>`;
+  <table>${res.md ? `<tr><td>Recebido no caixa</td><td class="r">${brl(res.recebido)}</td></tr><tr><td>Mais Delivery (a receber)</td><td class="r">${brl(res.md)}</td></tr>` : ""}<tr><td><b>TOTAL</b></td><td class="r"><b>${brl(res.total)}</b></td></tr></table><p class="c"><small>Não é documento fiscal</small></p>`;
   window.print();
 }
 const fechadasDoPeriodo = () => S.periodo === "todos" ? S.fechadas : S.fechadas.filter(x => periodoDe(x) === S.periodo);
@@ -1083,7 +1110,7 @@ function viewCaixa() {
   <div class="linha" style="margin-bottom:12px;max-width:none">${["todos", "dia", "noite"].map(t => `<button class="btn ${S.periodo === t ? "ouro" : ""}" data-act="periodo" data-t="${t}">${PERIODO_NOME[t]}</button>`).join("")}</div>
   <p style="color:var(--muted);margin:-4px 0 12px;font-size:13px">Dia: de ${CORTE}h às ${inicioNoite()}h · Noite: das ${inicioNoite()}h até ${CORTE}h da madrugada (conta no caixa do dia em que começou). O horário muda em Ajustes.</p>
   <div class="kpis">
-    <div class="kpi cartao dest"><small>${S.periodo === "todos" ? "Total recebido" : PERIODO_NOME[S.periodo]} ${S.dia === hoje() ? "hoje" : "em " + dataBR(S.dia)}</small><b class="num">${brl(res.total)}</b></div>
+    <div class="kpi cartao dest"><small>${S.periodo === "todos" ? "Total recebido" : PERIODO_NOME[S.periodo]} ${S.dia === hoje() ? "hoje" : "em " + dataBR(S.dia)}${res.md ? " (sem o Mais Delivery)" : ""}</small><b class="num">${brl(res.recebido)}</b></div>
     ${S.dia === hoje() && S.turno && S.turno.aberto ? (() => { const t = S.turno; const din = S.fechadasHoje.filter(r => r.fechadaEm >= t.abertoEm).reduce((s, r) => s + formasDe(r).filter(x => x.forma === "Dinheiro").reduce((a, x) => a + x.valor, 0), 0); const mv = S.caixamovHoje.filter(m => m.t >= t.abertoEm); const gaveta = cent((t.fundo || 0) + din + dinParciaisAbertos(t.abertoEm) + mv.filter(m => m.tipo === "reforco").reduce((a, m) => a + m.valor, 0) - mv.filter(m => m.tipo === "sangria").reduce((a, m) => a + m.valor, 0));
       return `<div class="kpi cartao"><small>Troco inicial</small><b class="num">${brl(t.fundo || 0)}</b></div><div class="kpi cartao"><small>Deve ter na gaveta agora</small><b class="num">${brl(gaveta)}</b></div>` })() : ""}
     ${S.periodo === "todos" ? `<div class="kpi cartao"><small>Turno do dia</small><b class="num">${brl(somaP("dia"))}</b></div><div class="kpi cartao"><small>Turno da noite</small><b class="num">${brl(somaP("noite"))}</b></div>` : ""}
@@ -1096,6 +1123,7 @@ function viewCaixa() {
     ${res.desconto > 0 ? `<div class="kpi cartao"><small>Descontos dados</small><b class="num">${brl(res.desconto)}</b></div>` : ""}
     ${S.dia === hoje() ? `<div class="kpi cartao"><small>Ainda em aberto</small><b class="num">${brl(aberto)}</b></div>` : ""}
   </div>
+  ${blocoMaisDelivery(res)}
   ${S.dia === hoje() ? blocoHaver() : ""}
   <div class="secao"><h2>Contas fechadas</h2><span>${f.length} ${S.periodo === "todos" ? "no dia" : "no turno"}</span></div>
   ${f.length ? `<div class="cartao tabela"><table><thead><tr><th>Hora</th><th>Comanda</th><th>Itens</th><th>Pagamento</th><th class="r">Total</th><th></th></tr></thead><tbody>
@@ -1165,7 +1193,8 @@ function viewRelatorios() {
       <div class="kpi cartao"><small>Ticket médio</small><b class="num">${brl(D.res.total / D.res.n)}</b></div>
       <div class="kpi cartao"><small>Serviço</small><b class="num">${brl(D.res.taxa)}</b></div>
       <div class="kpi cartao"><small>Couvert</small><b class="num">${brl(D.res.couvert)}</b></div>
-      <div class="kpi cartao"><small>Descontos</small><b class="num">${brl(D.res.desconto)}</b></div></div>
+      <div class="kpi cartao"><small>Descontos</small><b class="num">${brl(D.res.desconto)}</b></div>
+      ${D.res.md ? `<div class="kpi cartao"><small>Mais Delivery (${D.res.mdN} pedido(s))</small><b class="num">${brl(D.res.md)}</b></div>` : ""}</div>
     <div class="rel-grade">
       <section class="cartao bloco"><h3>Mais vendidos</h3><div class="tabela"><table><thead><tr><th>Produto</th><th class="r">Qtd.</th><th class="r">Valor</th></tr></thead><tbody>
         ${D.prods.slice(0, 25).map(p => `<tr><td>${esc(p.nome)}</td><td class="r num">${p.un === "kg" ? kgTxt(p.qtd) : p.qtd.toLocaleString("pt-BR")}</td><td class="r num">${brl(p.valor)}</td></tr>`).join("")}</tbody></table></div>
@@ -1261,7 +1290,7 @@ function viewCardapio() {
 function viewConfig() {
   const c = cfg();
   if (!S.aj) S.aj = { nome: c.nome || "", numMesas: c.numMesas, numFichas: c.numFichas, taxaServico: String(c.taxaServico || 0).replace(".", ","), couvert: c.couvert ? moedaTxt(c.couvert) : "", couvertAuto: !!c.couvertAuto,
-    inicioNoite: String(inicioNoite()), mostrarEstoque: usaEsgotado(), garcomLiberacao: usaLiberacao(), happyAtivo: !!c.happy.ativo, happyIni: c.happy.ini, happyFim: c.happy.fim, happyDias: [...(c.happy.dias || [])], pixChave: c.pix.chave || "", pixNome: c.pix.nome || "", pixCidade: c.pix.cidade || "" };
+    inicioNoite: String(inicioNoite()), mostrarEstoque: usaEsgotado(), garcomLiberacao: usaLiberacao(), maisDelivery: usaMaisDelivery(), happyAtivo: !!c.happy.ativo, happyIni: c.happy.ini, happyFim: c.happy.fim, happyDias: [...(c.happy.dias || [])], pixChave: c.pix.chave || "", pixNome: c.pix.nome || "", pixCidade: c.pix.cidade || "" };
   const a = S.aj;
   const l = licenca(); const sup = M.suporte || {};
   const licTxt = l.modo === "licenca" ? `Ativa até <b>${dataBR(l.validade)}</b>` : l.modo === "teste" ? `Período de teste até <b>${dataBR(l.validade)}</b> · ${l.dias} dia(s)` : `<b style="color:var(--perigo)">Vencida</b>${l.validade ? " em " + dataBR(l.validade) : ""}`;
@@ -1297,6 +1326,8 @@ function viewConfig() {
     <p class="mini">Vale para os produtos com "Controlar" marcado no Cardápio. A quantidade muda na hora em todos os celulares.</p>
     <label class="ck-taxa"><input type="checkbox" id="aj-garcomLiberacao" ${a.garcomLiberacao ? "checked" : ""}> O garçom só usa o aplicativo depois que o caixa liberar</label>
     <p class="mini">O pedido aparece em "Celulares" no Salão do caixa. Vale até o fim do dia; ao fechar o caixa, todos os garçons são bloqueados.</p>
+    <label class="ck-taxa"><input type="checkbox" id="aj-maisDelivery" ${a.maisDelivery ? "checked" : ""}> Forma de pagamento Mais Delivery (fica à parte do caixa)</label>
+    <p class="mini">Aparece na hora de receber a conta. O valor fica separado no caixa, com o total da semana para conferir o pagamento de segunda.</p>
     <button class="btn ouro" data-act="salvarAjustes">Salvar</button></section>
 
   <section class="cartao bloco"><h3>Happy hour</h3>
@@ -1368,7 +1399,7 @@ function rodapeFechar(c) {
   ${cl.pags.length || k.antes ? `<div class="pagos">${parciaisDe(c).map(p => `<div><span>${esc(p.forma)} <small class="tef-tag">haver${p.nome ? " · " + esc(p.nome) : ""}</small></span><b class="num">${brl(p.valor)}</b><span></span></div>`).join("")}${cl.pags.map((p, i) => `<div><span>${esc(p.forma)}${p.haver ? ` <small class="tef-tag">${esc(p.nome || "")}</small>` : ""}</span><b class="num">${brl(p.valor)}</b><button class="x" data-act="rmPag" data-i="${i}" aria-label="Tirar">×</button></div>`).join("")}
     <div class="falta"><span>${k.restante > 0 ? "Falta receber" : k.troco > 0 ? "Troco" : "Tudo recebido"}</span><b class="num">${brl(k.restante > 0 ? k.restante : k.troco)}</b></div></div>` : ""}
   ${blocoHaverConta(c, cl, k)}
-  ${k.restante > 0 ? `<div class="pag">${FORMAS.map(p => `<button data-act="pag" data-p="${p}" aria-pressed="${cl.forma === p}">${p}</button>`).join("")}</div>
+  ${k.restante > 0 ? `<div class="pag">${formasPag().map(p => `<button data-act="pag" data-p="${p}" aria-pressed="${cl.forma === p}">${p}</button>`).join("")}</div>
   ${cl.forma ? `<label class="campo">${cl.forma === "Dinheiro" ? "Valor recebido em dinheiro" : "Valor no " + cl.forma} <small>(deixe vazio para ${brl(k.restante)})</small><input id="pagValor" inputmode="decimal" value="${esc(cl.valor)}" placeholder="${moedaTxt(k.restante)}" autocomplete="off"></label>
     ${cl.forma === "Dinheiro" && num(cl.valor) > k.restante ? `<div class="troco">Troco: <b class="num" style="color:var(--ok);font-size:20px">${brl(num(cl.valor) - k.restante)}</b></div>` : ""}
     ${pix ? `<div class="pix pix-conta"><div class="pix-qr">${window.Pix.qrSvg(window.Pix.payloadPix({ chave: C.pix.chave, nome: C.pix.nome || C.nome, cidade: C.pix.cidade || "BRASIL", valor: valorPix, txid: "GB" + Date.now().toString(36).toUpperCase() }), 200)}</div><p>Mostre para o cliente pagar <b class="num">${brl(valorPix)}</b>. Confira no app do banco antes de confirmar.</p></div>` : ""}
@@ -1689,7 +1720,7 @@ function salvarAjustes() {
     nome: String(a.nome || "").slice(0, 80),
     numMesas: Math.min(200, Math.max(0, parseInt(a.numMesas) || 0)), numFichas: Math.min(500, Math.max(0, parseInt(a.numFichas) || 0)),
     taxaServico: Math.min(30, Math.max(0, num(a.taxaServico) || 0)), inicioNoite: Math.min(23, Math.max(6, parseInt(a.inicioNoite) || 17)), couvert: Math.max(0, num(a.couvert) || 0), couvertAuto: !!a.couvertAuto,
-    mostrarEstoque: !!a.mostrarEstoque, garcomLiberacao: !!a.garcomLiberacao,
+    mostrarEstoque: !!a.mostrarEstoque, garcomLiberacao: !!a.garcomLiberacao, maisDelivery: !!a.maisDelivery,
     happy: { ativo: !!a.happyAtivo, ini: a.happyIni || "17:00", fim: a.happyFim || "20:00", dias: a.happyDias.slice().sort() },
     pix: { chave: String(a.pixChave || "").trim(), nome: String(a.pixNome || "").trim(), cidade: String(a.pixCidade || "").trim() },
   } } }], "Ajustes salvos");
@@ -1724,6 +1755,7 @@ document.addEventListener("input", e => {
   else if (t.id === "aj-happyAtivo" && S.aj) { S.aj.happyAtivo = t.checked }
   else if (t.id === "aj-mostrarEstoque" && S.aj) { S.aj.mostrarEstoque = t.checked }
   else if (t.id === "aj-garcomLiberacao" && S.aj) { S.aj.garcomLiberacao = t.checked }
+  else if (t.id === "aj-maisDelivery" && S.aj) { S.aj.maisDelivery = t.checked }
   else if (t.dataset.aj && S.aj) S.aj[t.dataset.aj] = t.value;
   else if (t.dataset.p != null && S.draft) {
     const p = S.draft[+t.dataset.p]; const k = t.dataset.k;
