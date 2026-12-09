@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#1b1410">
-<title>Mestre Licenças</title>
+<title>Painel Angelu's Sistemas</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="../icone-192.png">
 <link rel="apple-touch-icon" href="../icone-192.png">
@@ -39,9 +39,11 @@
 import { abrirBanco } from "../banco.js";
 
 /* =====================================================================
-   MESTRE LICENÇAS · todos os clientes e as licenças dos sistemas do Caio
+   PAINEL ANGELU'S SISTEMAS · todos os clientes e as licenças dos sistemas do Caio
+   Abre no celular e no computador (mesma conta, mesmos dados na nuvem).
    - Mestre Espetinho: renova a licença na nuvem (chega sozinha nos celulares)
-   - Mestre Gastrobar: gera a chave para o código da máquina do notebook
+   - Mestre Gastrobar, Robôs de Atendimento e Conferente NCM: gera a chave
+     para o código da máquina do cliente.
      A chave secreta do gerador fica SÓ neste aparelho (nunca vai para a nuvem).
    ===================================================================== */
 const DIA = 86400000;
@@ -49,6 +51,20 @@ const BASE_GB = Date.UTC(2024, 0, 1);
 const PUBLICA_GB = "3d5ff92214efd73ebf6d8b7675490e5dad0d9410db5081aae185e93d0d85a636";
 const LS_CHAVE = "mestre_licencas_segredo_gb";
 const ALFA = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/* sistemas que usam chave presa ao código da máquina */
+const SIS = {
+  gastrobar: { nome: "Mestre Gastrobar", prefixo: "MESTRE-GASTROBAR", onde: "No notebook: Ajustes › Licença › colar e Ativar" },
+  robo: { nome: "Robô de Atendimento", prefixo: "ANGELUS-ROBO", onde: "No painel do robô: Ajustes › Licença › colar e Ativar licença" },
+  ncm: { nome: "Conferente NCM", prefixo: "ANGELUS-NCM", onde: "No Conferente: Licença › colar e Ativar" },
+};
+const sisDe = g => SIS[g.sistema] ? g.sistema : "gastrobar";
+/* clientes que já compraram (cadastro rápido) */
+const CLIENTES_INICIAIS = [
+  { sistema: "robo", nome: "Mais Delivery" },
+  { sistema: "gastrobar", nome: "Cantinho da Bombom Gastrobar" },
+  { sistema: "ncm", nome: "Ponto do Café" },
+  { sistema: "robo", nome: "Biomed Prime (Dra. Marilene)" },
+];
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const dataBR = t => t ? new Date(t).toLocaleDateString("pt-BR") : "—";
@@ -94,11 +110,12 @@ async function acharSegredo(txt) {
 }
 let segredoKey = null;
 async function carregarSegredo() { const s = lerLS(LS_CHAVE); segredoKey = s ? await tentarSemente(s) : null; return segredoKey }
-async function gerarChaveGB(codigo, fimISO) {
+async function gerarChaveGB(codigo, fimISO, prefixo = "MESTRE-GASTROBAR") {
   if (!segredoKey) throw new Error("Coloque a chave secreta do gerador neste aparelho primeiro (aba Ajustes).");
+  if (!/^[0-9A-Z]{5}-[0-9A-Z]{5}$/.test(codigo)) throw new Error("O código da máquina tem 10 letras/números (XXXXX-XXXXX).");
   const [y, m, d] = fimISO.split("-").map(Number);
   const dias = Math.round((Date.UTC(y, m - 1, d) - BASE_GB) / DIA);
-  const msg = new TextEncoder().encode("MESTRE-GASTROBAR|" + codigo + "|" + fimISO);
+  const msg = new TextEncoder().encode(prefixo + "|" + codigo + "|" + fimISO);
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, segredoKey, msg));
   const buf = new Uint8Array(66); buf[0] = dias >> 8; buf[1] = dias & 255; buf.set(sig, 2);
   return b32(buf).match(/.{1,5}/g).join("-");
@@ -115,13 +132,17 @@ async function carregar() {
   try {
     const [lojas, gb] = await Promise.all([S.banco.listarLojas().catch(e => { S.erroLojas = e; return [] }), S.banco.lerColecao("mestreLicencas")]);
     S.lojas = lojas.filter(l => l.id !== S.usuario.uid && l.licenca); S.gb = gb;
+    S.carregando = false;
+    const novos = faltando(); // clientes que já compraram entram sozinhos na lista
+    for (const c of novos) { const id = uid(); const d = { ...c, telefone: "", codigo: "", valor: VALOR(), criadoEm: Date.now(), fim: 0 }; await salvarGB(id, d); S.gb.push({ id, ...d }) }
+    if (novos.length) toast(novos.length + " cliente(s) adicionado(s) à lista.");
   } catch (e) { toast("Não consegui carregar: " + (e.code || e.message)) }
   S.carregando = false; desenhar();
 }
 
 /* ---------- telas ---------- */
 function telaLogin(erro = "") {
-  raiz.innerHTML = `<form class="cartao caixa-login" id="f"><h2 style="margin:0">Mestre Licenças</h2>
+  raiz.innerHTML = `<form class="cartao caixa-login" id="f"><h2 style="margin:0">Angelu's Sistemas</h2>
     <p style="margin:0;color:var(--muted)">Entre com o seu e-mail de administrador.</p>
     <label class="campo">E-mail<input id="em" type="email" value="${esc(M.admin || "")}" autocomplete="username"></label>
     <label class="campo">Senha<input id="se" type="password" autocomplete="current-password"></label>
@@ -141,14 +162,14 @@ function vencInfo(fim) {
 }
 function todos() {
   const a = S.lojas.map(l => ({ tipo: "espetinho", id: l.id, nome: l.config?.nome || "(sem nome)", sub: l.email || "", fim: l.licenca?.fim || 0, plano: l.licenca?.plano, preco: l.licenca?.preco, inicio: l.licenca?.inicio, criadaEm: l.criadaEm }));
-  const b = S.gb.map(g => ({ tipo: "gastrobar", id: g.id, nome: g.nome || "(sem nome)", sub: [g.telefone, g.codigo ? "máquina " + g.codigo : ""].filter(Boolean).join(" · "), fim: g.fim || 0, preco: g.valor, g }));
+  const b = S.gb.map(g => ({ tipo: sisDe(g), id: g.id, nome: g.nome || "(sem nome)", sub: [g.telefone, g.codigo ? "máquina " + g.codigo : ""].filter(Boolean).join(" · "), fim: g.fim || 0, preco: g.valor, g }));
   const f = S.filtro.toLowerCase();
   return [...a, ...b].filter(c => (S.sist === "todos" || c.tipo === S.sist) && (!f || (c.nome + " " + c.sub + " " + c.id).toLowerCase().includes(f))).sort((x, y) => x.fim - y.fim);
 }
 
 function cartaoCliente(c) {
   const aberto = S.abre === c.tipo + ":" + c.id;
-  const sist = c.tipo === "espetinho" ? "Mestre Espetinho" : "Mestre Gastrobar";
+  const sist = c.tipo === "espetinho" ? "Mestre Espetinho" : SIS[c.tipo].nome;
   let acoes = "", extra = "";
   if (c.tipo === "espetinho") {
     acoes = `<button class="btn ouro peq" data-esp="${c.id}" data-d="30">+30 dias</button><button class="btn peq" data-esp="${c.id}" data-d="7">+7 dias</button><button class="btn peq" data-abre="${c.tipo}:${c.id}">De… até…</button><button class="btn limpo peq" data-esp="${c.id}" data-d="0">Bloquear</button>`;
@@ -164,7 +185,8 @@ function cartaoCliente(c) {
       <label class="campo">Vale até<input type="date" id="gb-ate" value="${isoDia(Math.max(Date.now(), c.fim) + 30 * DIA)}"></label>
       <label class="campo">Valor (R$)<input id="gb-valor" inputmode="decimal" value="${esc(c.preco || VALOR())}"></label>
       <button class="btn ouro" data-gbdata="${c.id}">Gerar chave</button></div>`;
-    if (S.ultimaChave && S.ultimaChave.id === c.id) extra += `<div><p style="margin:4px 0"><b>Chave até ${dataBR(fimDoDia(S.ultimaChave.ate))}</b> · no notebook: Ajustes › Licença › colar e Ativar</p>
+    if (!c.g.codigo) extra = `<small style="color:var(--muted)">Falta o código da máquina: peça ao cliente e toque em Editar.</small>` + extra;
+    if (S.ultimaChave && S.ultimaChave.id === c.id) extra += `<div><p style="margin:4px 0"><b>Chave até ${dataBR(fimDoDia(S.ultimaChave.ate))}</b> · ${SIS[c.tipo].onde}</p>
       <div class="chave" id="chv">${esc(S.ultimaChave.chave)}</div>
       <div class="acoes" style="margin-top:8px"><button class="btn ouro peq" data-copiar="1">Copiar chave</button>${c.g.telefone ? `<button class="btn peq" data-zap="${c.id}">Mandar no WhatsApp</button>` : ""}</div></div>`;
   }
@@ -175,21 +197,23 @@ function cartaoCliente(c) {
 
 function formGB() {
   const f = S.form;
-  return `<section class="cartao cli"><h3>${f.id ? "Editar cliente" : "Novo cliente do Mestre Gastrobar"}</h3>
+  const sf = f.sistema || "gastrobar";
+  return `<section class="cartao cli"><h3>${f.id ? "Editar cliente" : "Novo cliente"}</h3>
     <div class="form">
+      <label class="campo">Sistema<select id="f-sis" class="inp">${Object.entries(SIS).map(([k, v]) => `<option value="${k}" ${k === sf ? "selected" : ""}>${v.nome}</option>`).join("")}</select></label>
       <label class="campo">Nome do comércio<input id="f-nome" value="${esc(f.nome || "")}" placeholder="Ex.: Cantinho da Bombom"></label>
       <label class="campo">WhatsApp<input id="f-tel" inputmode="tel" value="${esc(f.telefone || "")}" placeholder="(63) 9...."></label>
       <label class="campo">Código da máquina<input id="f-cod" value="${esc(f.codigo || "")}" placeholder="XXXXX-XXXXX" style="text-transform:uppercase"></label>
       <label class="campo">Mensalidade (R$)<input id="f-valor" inputmode="decimal" value="${esc(f.valor || VALOR())}"></label>
     </div>
-    <small>O código da máquina aparece no notebook do cliente em Ajustes › Licença.</small>
+    <small>O código da máquina aparece no programa do cliente, na parte de Licença (no robô: Ajustes › Licença).</small>
     <div class="acoes"><button class="btn ouro" id="f-salvar">Salvar</button><button class="btn limpo" id="f-cancelar">Cancelar</button>${f.id ? `<button class="btn limpo" id="f-apagar" style="margin-left:auto">Apagar cliente</button>` : ""}</div></section>`;
 }
 
 function telaAjustes() {
   const tem = !!segredoKey;
-  return `<section class="cartao cli"><h3>Chave secreta do Gastrobar</h3>
-    ${tem ? `<div class="aviso" style="margin:0"><span>Este aparelho já gera chaves do Mestre Gastrobar.</span></div>
+  return `<section class="cartao cli"><h3>Chave secreta do gerador</h3>
+    ${tem ? `<div class="aviso" style="margin:0"><span>Este aparelho já gera chaves do Gastrobar, dos Robôs e do Conferente NCM.</span></div>
       <div class="acoes"><button class="btn limpo" id="seg-tirar">Tirar a chave deste aparelho</button></div>`
     : `<p style="margin:0">Para gerar chaves do Gastrobar, este aparelho precisa da chave secreta do seu Gerador de Licenças. Ela fica <b>só neste aparelho</b> e nunca vai para a internet. Faça isso uma vez no computador e uma vez no celular.</p>
       <p style="margin:0"><b>Jeito fácil:</b> escolha o arquivo do gerador (na pasta <i>Downloads › Gerador de Licencas - SO DO CAIO</i>). Eu procuro a chave dentro dele.</p>
@@ -207,18 +231,25 @@ function desenhar() {
   const lista = todos(); const agora = Date.now();
   const venc = lista.filter(c => c.fim && c.fim < agora).length, perto = lista.filter(c => c.fim >= agora && c.fim - agora <= 5 * DIA).length;
   const ativos = [...S.lojas.map(l => l.licenca?.fim || 0), ...S.gb.map(g => g.fim || 0)].filter(f => f > agora).length;
-  raiz.innerHTML = `<div class="topo"><h1>Mestre Licenças</h1><button class="btn peq" id="rec">Atualizar</button></div>
+  raiz.innerHTML = `<div class="topo"><h1>Angelu's Sistemas</h1><button class="btn peq" id="rec">Atualizar</button></div>
   <div class="abas"><button class="btn ${S.aba === "clientes" ? "ouro" : ""}" data-aba="clientes">Clientes</button><button class="btn ${S.aba === "ajustes" ? "ouro" : ""}" data-aba="ajustes">Ajustes${segredoKey ? "" : " ·  !"}</button></div>
   ${S.aba === "ajustes" ? telaAjustes() : `
   ${S.erroLojas ? `<div class="aviso amarelo"><span>Não consegui ler os clientes do Mestre Espetinho (${esc(S.erroLojas.code || "sem permissão")}). Confira se o seu e-mail está verificado.</span></div>` : ""}
   <div class="resumo"><span class="chip"><b>${S.lojas.length + S.gb.length}</b> clientes</span><span class="chip"><b>${ativos}</b> em dia</span><span class="chip"><b>${perto}</b> vencendo</span><span class="chip"><b>${venc}</b> vencidos</span></div>
   <div class="form" style="margin-bottom:12px"><input class="inp busca" id="filtro" placeholder="Buscar cliente" value="${esc(S.filtro)}">
-    <select class="inp" id="sist" style="width:auto"><option value="todos">Todos os sistemas</option><option value="espetinho" ${S.sist === "espetinho" ? "selected" : ""}>Mestre Espetinho</option><option value="gastrobar" ${S.sist === "gastrobar" ? "selected" : ""}>Mestre Gastrobar</option></select>
-    <button class="btn ouro" id="novo">+ Cliente Gastrobar</button></div>
+    <select class="inp" id="sist" style="width:auto"><option value="todos">Todos os sistemas</option><option value="espetinho" ${S.sist === "espetinho" ? "selected" : ""}>Mestre Espetinho</option>${Object.entries(SIS).map(([k, v]) => `<option value="${k}" ${S.sist === k ? "selected" : ""}>${v.nome}</option>`).join("")}</select>
+    <button class="btn ouro" id="novo">+ Novo cliente</button></div>
+  ${faltando().length ? `<div class="aviso amarelo"><span>Faltam na lista: <b>${faltando().map(c => esc(c.nome)).join(", ")}</b>.</span><button class="btn ouro peq" id="cadIni">Cadastrar agora</button></div>` : ""}
   ${S.form ? formGB() : ""}
   <div class="lista">${S.carregando ? `<p style="color:var(--muted)">Carregando clientes…</p>` : lista.map(cartaoCliente).join("") || `<div class="vazio">Nenhum cliente encontrado.</div>`}</div>
-  <p style="color:var(--muted);font-size:13px">Mestre Espetinho: a renovação chega sozinha em todos os celulares do cliente. Mestre Gastrobar: mande a chave para o cliente colar no notebook (funciona sem internet).</p>`}`;
+  <p style="color:var(--muted);font-size:13px">Mestre Espetinho (Empório dos Assados e outros): a renovação chega sozinha em todos os celulares do cliente. Gastrobar, Robôs e Conferente NCM: peça o código da máquina, gere a chave e mande para o cliente colar.</p>`}`;
   ligar();
+}
+
+const chaveNome = t => String(t || "").toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+function faltando() {
+  if (S.carregando || !S.usuario) return [];
+  return CLIENTES_INICIAIS.filter(c => !S.gb.some(g => sisDe(g) === c.sistema && (chaveNome(g.nome).includes(chaveNome(c.nome).slice(0, 8)) || chaveNome(c.nome).includes(chaveNome(g.nome).slice(0, 8)))));
 }
 
 /* ---------- ações ---------- */
@@ -227,7 +258,7 @@ async function gerarGB(id, ateISO, valor) {
   const g = S.gb.find(x => x.id === id); if (!g) return;
   if (!g.codigo) { toast("Coloque o código da máquina do cliente (Editar)."); return }
   try {
-    const chave = await gerarChaveGB(g.codigo, ateISO);
+    const chave = await gerarChaveGB(g.codigo, ateISO, SIS[sisDe(g)].prefixo);
     const fim = fimDoDia(ateISO);
     const hist = [...(g.historico || []), { ate: ateISO, valor, em: Date.now() }].slice(-60);
     await salvarGB(id, { fim, chave, valor, historico: hist });
@@ -242,7 +273,13 @@ function ligar() {
   $("sair")?.addEventListener("click", () => S.banco.sair());
   const fl = $("filtro"); if (fl) fl.oninput = e => { S.filtro = e.target.value; const p = e.target.selectionStart; desenhar(); const i = $("filtro"); i.focus(); i.setSelectionRange(p, p) };
   $("sist")?.addEventListener("change", e => { S.sist = e.target.value; desenhar() });
-  $("novo")?.addEventListener("click", () => { S.form = {}; desenhar(); $("f-nome")?.focus() });
+  $("novo")?.addEventListener("click", () => { S.form = { sistema: S.sist !== "todos" && S.sist !== "espetinho" ? S.sist : "gastrobar" }; desenhar(); $("f-nome")?.focus() });
+  $("cadIni")?.addEventListener("click", async () => {
+    try {
+      for (const c of faltando()) { const id = uid(); const d = { ...c, telefone: "", codigo: "", valor: VALOR(), criadoEm: Date.now(), fim: 0 }; await salvarGB(id, d); S.gb.push({ id, ...d }) }
+      desenhar(); toast("Clientes cadastrados. Agora coloque o código da máquina de cada um (Editar).");
+    } catch (e) { toast("Não foi possível: " + (e.code || e.message)) }
+  });
   $("f-cancelar")?.addEventListener("click", () => { S.form = null; desenhar() });
   $("f-apagar")?.addEventListener("click", async () => {
     if (!confirm("Apagar este cliente da lista? A licença que já está no notebook dele continua valendo até o fim.")) return;
@@ -253,7 +290,7 @@ function ligar() {
     const cod = normCodigo($("f-cod").value);
     if (cod && !/^[0-9A-Z]{5}-[0-9A-Z]{5}$/.test(cod)) { toast("O código da máquina tem 10 letras/números (XXXXX-XXXXX)."); return }
     const id = S.form.id || uid();
-    const d = { sistema: "gastrobar", nome, telefone: $("f-tel").value.trim(), codigo: cod, valor: num($("f-valor").value) || VALOR(), ...(S.form.id ? {} : { criadoEm: Date.now(), fim: 0 }) };
+    const d = { sistema: $("f-sis").value, nome, telefone: $("f-tel").value.trim(), codigo: cod, valor: num($("f-valor").value) || VALOR(), ...(S.form.id ? {} : { criadoEm: Date.now(), fim: 0 }) };
     try { await salvarGB(id, d); const ex = S.gb.find(g => g.id === id); ex ? Object.assign(ex, d) : S.gb.push({ id, ...d }); S.form = null; desenhar(); toast("Cliente salvo") }
     catch (e) { toast("Não foi possível salvar: " + (e.code || e.message)) }
   });
@@ -267,7 +304,8 @@ function ligar() {
   raiz.querySelectorAll("[data-copiar]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(S.ultimaChave.chave); toast("Chave copiada") } catch (e) { const r = document.createRange(); r.selectNodeContents($("chv")); getSelection().removeAllRanges(); getSelection().addRange(r); toast("Toque e segure para copiar") } });
   raiz.querySelectorAll("[data-zap]").forEach(b => b.onclick = () => {
     const g = S.gb.find(x => x.id === b.dataset.zap); const tel = String(g.telefone || "").replace(/\D/g, "");
-    const txt = `Olá! Aqui está a licença do Mestre Gastrobar, válida até ${dataBR(fimDoDia(S.ultimaChave.ate))}.\n\nNo notebook, abra Ajustes › Licença, cole a chave abaixo e toque em Ativar licença:\n\n${S.ultimaChave.chave}`;
+    const sis = SIS[sisDe(g)];
+    const txt = `Olá! Aqui está a licença do ${sis.nome}, válida até ${dataBR(fimDoDia(S.ultimaChave.ate))}.\n\n${sis.onde.replace(" › colar", ", cole a chave abaixo")}:\n\n${S.ultimaChave.chave}\n\nAngelu's Sistemas`;
     window.open("https://wa.me/" + (tel.length <= 11 ? "55" + tel : tel) + "?text=" + encodeURIComponent(txt), "_blank");
   });
   // Mestre Espetinho
