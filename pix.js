@@ -1271,8 +1271,30 @@ function crc16(str) {
   }
   return crc.toString(16).toUpperCase().padStart(4, "0");
 }
+// chave como o banco espera: CPF/CNPJ só com números, telefone com +55, e-mail e chave aleatória como estão
+function cpfValido(d) {
+  const dv = n => { let s = 0; for (let i = 0; i < n; i++) s += +d[i] * (n + 1 - i); return s * 10 % 11 % 10; };
+  return !/^(\d)\1{10}$/.test(d) && dv(9) === +d[9] && dv(10) === +d[10];
+}
+function chavePix(chave) {
+  const c = String(chave || "").trim(), d = c.replace(/\D/g, "");
+  if (!/^[\d\s().\/+-]+$/.test(c) || /^\d{8}-\d{4}-\d{4}-\d{4}-\d{12}$/.test(c)) return c; // e-mail ou chave aleatória
+  if (c[0] === "+") return "+" + d;
+  if (d.length === 14) return d; // CNPJ
+  if (/^55/.test(d) && (d.length === 12 || d.length === 13)) return "+" + d;
+  const jeitoTel = /^\(|^\d{2}[\s.-]|[\s.-]\d{4}$/.test(c); // (62) 99999-8888, 62 99999-8888, 6299999-8888
+  if (d.length === 10 && jeitoTel) return "+55" + d;
+  if (d.length === 11) {
+    // CPF e celular têm 11 números: vale o jeito de escrever; só números, é celular quando não fecha como CPF
+    const celular = jeitoTel || (/^[1-9]{2}9/.test(d) && !/[\s.-]\d{2}$/.test(c) && !cpfValido(d));
+    return celular ? "+55" + d : d;
+  }
+  return c;
+}
 function payloadPix({ chave, nome, cidade, valor, txid, descricao }) {
-  const conta = campo("00", "br.gov.bcb.pix") + campo("01", String(chave).trim()) + (descricao ? campo("02", semAcento(descricao).slice(0, 40)) : "");
+  const ch = chavePix(chave);
+  let conta = campo("00", "br.gov.bcb.pix") + campo("01", ch) + (descricao ? campo("02", semAcento(descricao).slice(0, 40)) : "");
+  if (conta.length > 99) conta = campo("00", "br.gov.bcb.pix") + campo("01", ch); // limite do campo 26: sem a descrição
   let p = campo("00", "01") + campo("26", conta) + campo("52", "0000") + campo("53", "986");
   if (valor > 0) p += campo("54", Number(valor).toFixed(2));
   p += campo("58", "BR") + campo("59", semAcento(nome).toUpperCase().slice(0, 25) || "RECEBEDOR") + campo("60", semAcento(cidade).toUpperCase().slice(0, 15) || "BRASIL");
